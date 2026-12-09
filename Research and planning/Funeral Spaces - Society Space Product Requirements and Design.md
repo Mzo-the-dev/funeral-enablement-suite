@@ -471,7 +471,7 @@ Reserve modal dialogs for consequential confirmation or blocking decisions, not 
 9. Role checks apply on every server request; unauthorized access is denied and logged appropriately.
 10. The app supports Android and iOS with consistent workflows and platform-specific usability checks.
 11. Authorized administrators can invite, resend, revoke, and review invitations for a specific Space and role; invitees can activate an account or link an existing account.
-12. Users can sign in, sign out, and recover access using the approved identity provider and recovery policy; no real authentication is implied until the provider is integrated.
+12. Users can sign in, sign out, and reset a forgotten password using the approved identity provider and recovery policy. Password reset is an explicit Phase 1 deliverable; no real authentication is implied until the provider is integrated.
 13. An account is separate from a society member record. Account creation or invitation acceptance must not create an unapproved society membership or expose another member's data.
 14. The backend uses PostgreSQL schema migrations for the approved Phase 1 entities; migrations are repeatable in development/test and controlled in staging/production.
 15. Application data access is tenant/Space-scoped server-side. Database constraints enforce referential integrity and prevent duplicate invitation acceptance or duplicate contribution posting.
@@ -569,6 +569,7 @@ The user confirmed that Phase 1 member accounts are allowed; access is still con
 ### 13.3 Account and recovery requirements
 
 - Support self-registration with account-only status, post-registration OTP verification over email or SMS, username/email + password sign-in, sign-out, approved password/account recovery, invitation resend/revoke/expiry, join-request submission/review, administrator-driven role change, and deactivation.
+- **Phase 1 action — password reset:** provide a “Forgot password?” flow that lets an account holder request a reset using an already-verified email or cell phone, verify an expiring single-use code, and set a new password. Use generic responses that do not reveal whether an account/contact exists, rate-limit requests and attempts, store only a vetted password hash, and audit the reset without recording codes or passwords. Define whether active sessions are revoked as part of the approved session policy. Use the development OTP sink only for local testing; production reset codes require a configured delivery provider.
 - Verify either the email or cell phone after successful account creation. The verified contact is used according to the approved recovery and notification policy; do not expose whether a contact is registered in user-facing error messages.
 - Apply server-side rate limits and abuse monitoring to sign-in, recovery, and invitation endpoints. Use generic failure responses and avoid account enumeration.
 - Prefer a vetted identity provider or carefully reviewed authentication service. Never store plaintext passwords. Use a recognized password-hashing implementation and professional security review—never custom cryptography.
@@ -587,6 +588,7 @@ The user confirmed that Phase 1 member accounts are allowed; access is still con
 - An invitee with an existing app account can accept an invitation without producing a duplicate account.
 - A deactivated user or revoked Space membership loses access on subsequent API requests, including old deep links.
 - Sign-in and recovery errors do not reveal whether an account exists; repeated attempts are rate-limited.
+- A user can reset a forgotten password only after verifying a one-time code sent to an already-verified contact; expired or previously used codes are rejected, and successful resets apply the approved session-revocation policy. Test the flow on Android and iOS.
 - Session credentials are not stored in ordinary local preferences or written to logs.
 - Changing active Space never exposes records from another Space, and every server request enforces membership and permissions.
 - Recovery, expiry, lost-device, and session-revocation flows are tested on Android and iOS before production release.
@@ -698,6 +700,10 @@ Phase 1 may narrow this list after discovery. Preserve account/Space boundaries 
 
 An existing society may arrive through an administrator-assisted setup or a structured import. Onboarding records membership and governance facts; it does not create platform accounts or authorize anyone to use a private Space.
 
+The user approved an initial platform-admin workflow on 9 December 2026. An existing active account with the login username `admin` is the intended operator; it receives the separately granted, revocable `platform_admin` role. The database `user_id` remains a UUID—the username is not a hardcoded identifier or password.
+
+For the first release, the operator enters Society identity and registered details, Space profile/visibility, starting monthly and joining fees, receiving bank details, and initial office-holder names/member numbers and role assignments. The form creates member records only for those officers; full roster import is a later workflow. Society and Space remain in `onboarding` until explicit operator activation with an audit reason. Both a Chairperson and Treasurer are required for activation. Officer records do not create app accounts or Space access; account linking and join approval remain separate.
+
 1. **Verify authority and scope.** Record the society's authorized representative, evidence/reference, source, requested Space visibility, and approving operator. Confirm that the society is entitled to submit the member and covered-life data and define the permitted purpose and retention.
 2. **Capture and stage.** Record a versioned onboarding batch with an idempotency key and source type. Accept a documented template for member number, names, active/deactivated state, join/deactivation dates, covered lives, requested office assignments, and society-approved fee rules. Keep raw source files out of logs and retain them only under an approved policy.
 3. **Validate before commit.** Check required fields, unique member numbers, statuses and dates, covered-life/member links, office-role uniqueness, money/currency precision, and batch counts. Return row-level errors and a reconciliation summary; do not silently guess or auto-correct conflicting identity or membership data.
@@ -706,7 +712,7 @@ An existing society may arrive through an administrator-assisted setup or a stru
 6. **Reconcile and report.** Compare received, accepted, rejected, active, deactivated, covered-life, and office counts with the approved summary. Record who committed and when, show actionable exceptions, and provide a minimized audit trail. A correction is a new reviewed batch or effective-dated change, not an undocumented overwrite.
 7. **Link accounts separately.** A member may claim/link a platform account only through a future verified identity and membership-matching workflow, with explicit authorization and audit. Society office titles do not grant platform permissions. Until that exists, imported members remain records only and private member data is not exposed by Space discovery.
 
-The current local implementation provides the migration, onboarding-batch data model, and a synthetic, idempotent database seed. It does not yet provide an upload/review UI or a real authority-verification workflow. The demo has 25 active and 10 deactivated members, ten covered lives per active member (250 total), six distinct active office holders, and a Society Space marked active/discoverable. Its society-specific ZAR fee schedule is R250.00 monthly and R1,000.00 joining fee, effective from the seed date; these values are not a system-wide default or posted payments. No app-user accounts are created or linked by the seed.
+The local implementation provides the platform-admin setup form and API, registered-details and onboarding-audit tables, initial officer/member-role records, explicit activation, and the synthetic, idempotent database seed. The new operator workflow still does not provide full-roster CSV upload/review or authority-document verification. The demo has 25 active and 10 deactivated members, ten covered lives per active member (250 total), six distinct active office holders, and a Society Space marked active/discoverable. Its society-specific ZAR fee schedule is R250.00 monthly and R1,000.00 joining fee, effective from the seed date; these values are not a system-wide default or posted payments. No app-user accounts are created or linked by the seed.
 
 **Automation acceptance criteria:** the same batch can be retried without duplicates; invalid batches cannot partially commit; reviewers can reconcile every accepted/rejected row and aggregate; fee changes preserve prior effective periods; and discovery returns only explicitly public Space fields, never roster, covered-life, fee, or office data.
 
@@ -718,22 +724,25 @@ The current local implementation provides the migration, onboarding-batch data m
 
 1. Phase 1 Society Space navigation remains Home → Members → Contributions → Funeral cases → More through enhancement phases.
 2. Retain the green palette for Phase 1; reconsider palettes during a later enhancement phase.
-3. People may register with or without an invitation. A new account is not automatically assigned to a Space. Users can discover a Space and submit its required join information; invitations may also be sent and received/accepted.
-4. After login/registration, all users land on the Spaces screen. Show a visible invitation notification when an invitation is pending and let the user review/confirm it.
+3. People may register with or without an invitation. A new account is not automatically assigned to a Space. During signup, a user may optionally select a discoverable Society Space as an access-request target; leaving it blank must not block signup.
+4. After OTP verification, preserve the normal sign-in step. On the next sign-in, ask the user for their Society member number and submit a pending request for the selected Space. Show “Request sent for approval to {Space Name}.” Preserve the same request flow from Explore Societies. A request never grants membership or access until approved.
 5. Support both SMS phone OTP and email OTP.
 6. English is the first-pilot language.
 7. The user wants to work on registration/login and build the supporting APIs and databases.
+8. Password reset is a required Phase 1 action; the exact recovery-channel/provider and session-revocation policy still need to be approved.
+9. Notify approvers in-app and by push. The dashboard remains the source of truth; FCM previews must be generic and contain no applicant/member details. Actual push delivery requires Firebase project credentials and iOS APNs setup.
+10. Society setup is a separate operator-only workflow. The existing active `admin` username is the intended platform operator; the backend enforces the revocable `platform_admin` role. Society identity/registered details, Space profile, starting fees, receiving account, and initial officer member records/roles are captured during setup. Setup remains in onboarding until explicit activation; activation requires a Chairperson and Treasurer and does not create officer logins or memberships.
 
 ### Still unresolved; do not silently decide
 
-1. Which roles can send invitations, review/approve join requests, and assign roles; whether joins are always reviewed or can be automatically admitted; and how a first society administrator is verified.
-2. Exact required join-form fields, Space discovery/search criteria, what information is public, and whether a user can submit multiple requests.
-3. Whether users choose either verified OTP channel or a Space sets the channel; primary account identifier; provider for identity, OTP, email, and SMS; OTP lifetime/attempt settings; account recovery; and whether passwords/passkeys or privileged-user MFA are supported.
+1. Which roles can send invitations and assign roles, how the first society administrator is verified, and which Society Spaces are approval-driven versus automatic-admission. The current local join-request workflow requires Chairperson approval.
+2. Exact join-form fields, Space discovery/search criteria, what information is public, and whether a user can submit multiple requests.
+3. Whether users choose either verified OTP channel or a Space sets the channel; primary account identifier; provider for identity, OTP, email, and SMS; OTP lifetime/attempt settings and password-reset delivery/session policy; and whether passwords/passkeys or privileged-user MFA are supported.
 4. Session expiry, refresh/revocation, shared-device behavior, and device-loss recovery.
 5. Offline behavior and the precise contribution/covered-life visibility available to members.
 6. Society member data fields, privacy/retention policy, deployment provider/region, and exact production security controls.
 
-Use pending review and no Space access as the conservative development behavior for a join request until an authorized approval policy is agreed. Keep OTP delivery behind a provider interface until the user selects an identity/OTP provider; do not ship mock codes as real authentication.
+For approval-driven Society Spaces, use pending review and no Space access until an authorized person approves. Do not infer automatic admission for other Spaces; make that policy explicit. Keep OTP delivery behind a provider interface until a production provider is selected; do not ship mock codes as real authentication.
 
 ## 16. Review and change control
 

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'main.dart' show AppColors;
+import 'app_colors.dart';
 import 'registration_api.dart';
 
 class RegistrationScreen extends StatefulWidget {
@@ -28,10 +28,20 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   final _spaceQuestionTwo = TextEditingController();
 
   String? _space;
+  String? _requestedSpaceId;
+  List<Map<String, dynamic>> _discoverableSocieties = [];
+  String? _societyDirectoryError;
+  bool _isLoadingSocieties = false;
   String _verificationChannel = 'email';
   bool _obscurePassword = true;
   bool _obscureConfirmation = true;
   bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDiscoverableSocieties();
+  }
 
   @override
   void dispose() {
@@ -52,7 +62,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   List<String> get _spaceQuestions => switch (_space) {
     'Society Space' => [
-      'Society name or invitation code',
+      'Additional Society reference (optional)',
       'Your role in the society',
     ],
     'Parlour Space' => [
@@ -66,6 +76,26 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     'Supplier Space' => ['Business name', 'Products or services you provide'],
     _ => [],
   };
+
+  Future<void> _loadDiscoverableSocieties() async {
+    setState(() {
+      _isLoadingSocieties = true;
+      _societyDirectoryError = null;
+    });
+    try {
+      final spaces = await widget.api.listDiscoverableSpaces();
+      if (!mounted) return;
+      setState(() {
+        _discoverableSocieties = spaces
+            .where((space) => space['space_code'] == 'society')
+            .toList();
+      });
+    } on RegistrationApiException catch (error) {
+      if (mounted) setState(() => _societyDirectoryError = error.message);
+    } finally {
+      if (mounted) setState(() => _isLoadingSocieties = false);
+    }
+  }
 
   String? get _spaceCode => switch (_space) {
     'Society Space' => 'society',
@@ -103,12 +133,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         'phone': _phone.text.trim(),
         'password': _password.text,
         'spaceCode': _spaceCode!,
+        if (_requestedSpaceId != null) 'requestedSpaceId': _requestedSpaceId,
         'verificationChannel': _verificationChannel,
         'answers': {
           for (var index = 0; index < _spaceQuestionKeys.length; index++)
-            _spaceQuestionKeys[index]: index == 0
-                ? _spaceQuestionOne.text.trim()
-                : _spaceQuestionTwo.text.trim(),
+            if ((index == 0 ? _spaceQuestionOne.text : _spaceQuestionTwo.text)
+                .trim()
+                .isNotEmpty)
+              _spaceQuestionKeys[index]: index == 0
+                  ? _spaceQuestionOne.text.trim()
+                  : _spaceQuestionTwo.text.trim(),
         },
       });
       if (!mounted) return;
@@ -207,11 +241,59 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ],
                 onChanged: (value) => setState(() {
                   _space = value;
+                  _requestedSpaceId = null;
                   _spaceQuestionOne.clear();
                   _spaceQuestionTwo.clear();
                 }),
                 validator: (value) => value == null ? 'Select a Space' : null,
               ),
+              if (_spaceCode == 'society') ...[
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  key: const Key('registration-target-society'),
+                  isExpanded: true,
+                  initialValue: _requestedSpaceId ?? '',
+                  decoration: _decoration(
+                    'Request access to a Society (optional)',
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('I’ll request access later'),
+                    ),
+                    for (final society in _discoverableSocieties)
+                      DropdownMenuItem(
+                        value: society['space_id'] as String,
+                        child: Text(
+                          society['display_name'] as String? ?? 'Society',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) => setState(
+                    () => _requestedSpaceId = value == null || value.isEmpty
+                        ? null
+                        : value,
+                  ),
+                ),
+                if (_isLoadingSocieties)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: LinearProgressIndicator(),
+                  ),
+                if (_societyDirectoryError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'Society list unavailable. You can still create an account and request access later.',
+                      style: const TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
               for (var index = 0; index < _spaceQuestions.length; index++) ...[
                 const SizedBox(height: 14),
                 _textField(
@@ -221,8 +303,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                       : _spaceQuestionTwo,
                   label: _spaceQuestions[index],
                   textCapitalization: TextCapitalization.sentences,
-                  validator: (value) =>
-                      _required(value, 'Answer: ${_spaceQuestions[index]}'),
+                  validator: (value) => _spaceCode == 'society' && index == 0
+                      ? null
+                      : _required(value, 'Answer: ${_spaceQuestions[index]}'),
                 ),
               ],
               const SizedBox(height: 14),
@@ -415,7 +498,9 @@ class _RegistrationOtpScreenState extends State<RegistrationOtpScreen> {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(content: Text('Account verified. You can now log in.')),
+          const SnackBar(
+            content: Text('Account verified. You can now log in.'),
+          ),
         );
     } catch (error) {
       if (!mounted) return;

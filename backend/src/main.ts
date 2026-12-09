@@ -4,6 +4,9 @@ import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
+import { RawBodyRequest } from '@nestjs/common';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Request } from 'express';
 
 import { AppModule } from './app.module';
 
@@ -11,7 +14,18 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     bodyParser: false,
   });
-  app.useBodyParser('json', { limit: '1mb' });
+  app.useBodyParser('json', {
+    limit: '8mb',
+    verify: (
+      request: IncomingMessage,
+      _response: ServerResponse,
+      body: Buffer,
+    ) => {
+      if (request.url?.includes('/webhooks/stitch')) {
+        (request as RawBodyRequest<Request>).rawBody = Buffer.from(body);
+      }
+    },
+  });
   const origins = (process.env.CORS_ORIGINS ?? 'http://localhost:5322,http://127.0.0.1:5322')
     .split(',')
     .map((origin) => origin.trim())
