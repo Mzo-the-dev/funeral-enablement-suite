@@ -1,9 +1,26 @@
-import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  RawBodyRequest,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { Throttle } from '@nestjs/throttler';
 
 import { DatabaseService } from '../database/database.service';
 import { LoginDto } from './dto/login.dto';
 import { LogoutDto } from './dto/logout.dto';
 import { RegisterDto } from './dto/register.dto';
+import { RequestPasswordResetDto } from './dto/request-password-reset.dto';
+import { ConfirmPasswordResetDto } from './dto/confirm-password-reset.dto';
+import { RegisterPushDeviceDto } from './dto/register-push-device.dto';
+import { UnregisterPushDeviceDto } from './dto/unregister-push-device.dto';
 import { CreateCoveredLifeDto } from './dto/create-covered-life.dto';
 import { CreateFuneralCaseDto } from './dto/create-funeral-case.dto';
 import { CreateSocietyMemberDto } from './dto/create-society-member.dto';
@@ -15,12 +32,24 @@ import { PlatformAdminLinkDto } from './dto/platform-admin-link.dto';
 import { PlatformAdminLinkPreviewDto } from './dto/platform-admin-link-preview.dto';
 import { VerifyRegistrationDto } from './dto/verify-registration.dto';
 import { RegistrationService } from './registration.service';
+import { SocietyPaymentsService } from './society-payments.service';
+import { InitiateSocietyPaymentDto } from './dto/initiate-society-payment.dto';
+import { ReviewSocietyPaymentProofDto } from './dto/review-society-payment-proof.dto';
+import { SubmitSocietyPaymentProofDto } from './dto/submit-society-payment-proof.dto';
+import { UpdateSocietyPaymentAccountDto } from './dto/update-society-payment-account.dto';
+import {
+  ActivateSocietyOnboardingDto,
+  SocietyOnboardingDto,
+} from './dto/society-onboarding.dto';
+import { SocietyOnboardingService } from './society-onboarding.service';
 
 @Controller()
 export class RegistrationController {
   constructor(
     private readonly database: DatabaseService,
     private readonly registrations: RegistrationService,
+    private readonly societyPayments: SocietyPaymentsService,
+    private readonly societyOnboarding: SocietyOnboardingService,
   ) {}
 
   @Get('health')
@@ -44,6 +73,22 @@ export class RegistrationController {
     return this.registrations.login(body);
   }
 
+  @Post('password-resets')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  requestPasswordReset(
+    @Body() body: RequestPasswordResetDto,
+  ): Promise<{ status: string; message: string; otpForDevelopment?: string }> {
+    return this.registrations.requestPasswordReset(body);
+  }
+
+  @Post('password-resets/confirm')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  confirmPasswordReset(
+    @Body() body: ConfirmPasswordResetDto,
+  ): Promise<{ status: string; message: string }> {
+    return this.registrations.confirmPasswordReset(body);
+  }
+
   @Post('sessions/logout')
   logout(@Body() body: LogoutDto): Promise<{ status: string }> {
     return this.registrations.logout(body.sessionToken);
@@ -53,6 +98,35 @@ export class RegistrationController {
   myProfile(@Headers('authorization') authorization?: string): Promise<Record<string, unknown>> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.registrations.getMyProfile(sessionToken);
+  }
+
+  @Get('users/me/pending-space-request')
+  pendingSpaceRequest(
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ space: Record<string, unknown> | null }> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.registrations.getPendingSocietySpaceRequest(sessionToken);
+  }
+
+  @Post('users/me/push-devices')
+  registerPushDevice(
+    @Body() body: RegisterPushDeviceDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ status: string }> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.registrations.registerPushDevice(sessionToken, body);
+  }
+
+  @Post('users/me/push-devices/unregister')
+  unregisterPushDevice(
+    @Body() body: UnregisterPushDeviceDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ status: string }> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.registrations.unregisterPushDevice(
+      sessionToken,
+      body.installationId,
+    );
   }
 
   @Post('users/me/profile')
@@ -80,6 +154,45 @@ export class RegistrationController {
   ): Promise<Record<string, unknown>> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.registrations.repairPlatformAdminMemberLink(sessionToken, body);
+  }
+
+  @Get('platform-admin/society-onboarding/roles')
+  platformAdminSocietyOfficeRoles(
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ role_code: string; display_name: string }[]> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.listOfficeRoles(sessionToken);
+  }
+
+  @Get('platform-admin/societies/onboarding')
+  platformAdminOnboardingSocieties(
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>[]> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.listOnboardingSocieties(sessionToken);
+  }
+
+  @Post('platform-admin/societies')
+  platformAdminCreateSociety(
+    @Body() body: SocietyOnboardingDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.createSociety(sessionToken, body);
+  }
+
+  @Post('platform-admin/societies/:societyId/activate')
+  platformAdminActivateSociety(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Body() body: ActivateSocietyOnboardingDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.activateSociety(
+      sessionToken,
+      societyId,
+      body,
+    );
   }
 
   @Get('spaces/types')
@@ -239,7 +352,7 @@ export class RegistrationController {
     @Param('spaceId') spaceId: string,
     @Body() body: SocietyMembershipRequestDto,
     @Headers('authorization') authorization?: string,
-  ): Promise<{ status: string }> {
+  ): Promise<{ status: string; pushNotificationStatus: string }> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.registrations.submitSocietyMembershipRequest(spaceId, sessionToken, body.memberNumber);
   }
@@ -282,5 +395,127 @@ export class RegistrationController {
   ): Promise<Record<string, unknown>> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.registrations.registerFuneralCase(spaceId, sessionToken, body);
+  }
+
+  @Get('spaces/:spaceId/payment-details')
+  societyPaymentDetails(
+    @Param('spaceId') spaceId: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.getPaymentDetails(spaceId, sessionToken);
+  }
+
+  @Post('spaces/:spaceId/payment-details')
+  updateSocietyPaymentDetails(
+    @Param('spaceId') spaceId: string,
+    @Body() body: UpdateSocietyPaymentAccountDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.updatePaymentAccount(
+      spaceId,
+      sessionToken,
+      body,
+    );
+  }
+
+  @Post('spaces/:spaceId/payment-proofs')
+  submitSocietyPaymentProof(
+    @Param('spaceId') spaceId: string,
+    @Body() body: SubmitSocietyPaymentProofDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.submitPaymentProof(
+      spaceId,
+      sessionToken,
+      body,
+    );
+  }
+
+  @Get('spaces/:spaceId/payment-proofs/pending')
+  pendingSocietyPaymentProofs(
+    @Param('spaceId') spaceId: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>[]> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.listPendingProofs(spaceId, sessionToken);
+  }
+
+  @Get('spaces/:spaceId/payment-proofs/:proofId/image')
+  societyPaymentProofImage(
+    @Param('spaceId') spaceId: string,
+    @Param('proofId') proofId: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.getPaymentProofImage(
+      spaceId,
+      proofId,
+      sessionToken,
+    );
+  }
+
+  @Post('spaces/:spaceId/payment-proofs/:proofId/review')
+  reviewSocietyPaymentProof(
+    @Param('spaceId') spaceId: string,
+    @Param('proofId') proofId: string,
+    @Body() body: ReviewSocietyPaymentProofDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ status: string }> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.reviewPaymentProof(
+      spaceId,
+      proofId,
+      sessionToken,
+      body,
+    );
+  }
+
+  @Post('spaces/:spaceId/payments')
+  initiateSocietyPayment(
+    @Param('spaceId') spaceId: string,
+    @Body() body: InitiateSocietyPaymentDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.initiatePayment(
+      spaceId,
+      sessionToken,
+      body,
+    );
+  }
+
+  @Get('spaces/:spaceId/payments/:paymentAttemptId')
+  societyPaymentStatus(
+    @Param('spaceId') spaceId: string,
+    @Param('paymentAttemptId') paymentAttemptId: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyPayments.getPaymentStatus(
+      spaceId,
+      paymentAttemptId,
+      sessionToken,
+    );
+  }
+
+  @Post('webhooks/stitch')
+  @Throttle({ default: { limit: 100, ttl: 60_000 } })
+  stitchPaymentWebhook(
+    @Req() request: RawBodyRequest<Request>,
+    @Headers('svix-id') eventId?: string,
+    @Headers('svix-signature') signature?: string,
+    @Headers('svix-timestamp') timestamp?: string,
+  ): Promise<{ status: string }> {
+    if (!request.rawBody || !eventId || !signature || !timestamp) {
+      throw new BadRequestException('Stitch webhook headers or body are missing.');
+    }
+    return this.societyPayments.handleStitchWebhook(request.rawBody, {
+      'svix-id': eventId,
+      'svix-signature': signature,
+      'svix-timestamp': timestamp,
+    });
   }
 }

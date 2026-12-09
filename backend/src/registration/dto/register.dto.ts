@@ -2,7 +2,9 @@ import {
   IsEmail,
   IsIn,
   IsObject,
+  IsOptional,
   IsString,
+  IsUUID,
   Matches,
   MaxLength,
   MinLength,
@@ -56,6 +58,10 @@ export class RegisterDto {
 
   @IsIn(['society', 'parlour', 'family', 'supplier'])
   spaceCode!: string;
+
+  @IsOptional()
+  @IsUUID()
+  requestedSpaceId?: string;
 
   @IsIn(['email', 'sms'])
   verificationChannel!: 'email' | 'sms';

@@ -204,6 +204,16 @@ Expanded `Research and planning/Funeral Spaces - Society Space Product Requireme
 - Flutter analyzer and widget tests pass, including registration and the API-backed verification screen using a fake server.
 - Local HTTP/database smoke test succeeded with synthetic data: health returned connected, registration persisted, and verification changed the account to active and contact to verified. The backend was stopped after this check.
 
+## 30 November 2026 — Password reset added to Phase 1
+
+- The user confirmed that forgotten-password reset must be an actionable Phase 1 feature.
+- The planned flow uses an already-verified contact and a time-limited, single-use verification code before allowing a new password. Generic responses, rate limits, secure password hashing, audit events, and an approved session-revocation policy are part of the security work.
+- Password reset is not implemented yet. The local OTP sink is for development only; production recovery needs a configured delivery provider and security review.
+
+### Concepts learned
+
+- **Reset versus retrieve:** a secure system cannot reveal a user's original password because it stores a one-way password hash. Account recovery verifies control of an approved contact, then lets the user choose a new password.
+
 ## Password login and Space-category landing
 
 ### Implemented
@@ -220,3 +230,75 @@ Expanded `Research and planning/Funeral Spaces - Society Space Product Requireme
 - **Credential lockout:** failed-password counters and a temporary lock make repeated guessing harder; the current in-memory API throttle and per-account lock are development safeguards, not production abuse protection.
 - **Category versus Space:** a category describes a kind of organization. A real Space, its members, invitations, and join requests need separate records and authorization rules.
 - The current landing is a category chooser, not the previously planned directory. It does not browse real Spaces, submit join requests, or grant access. The current session is memory-only and has no refresh/rotation flow; password recovery and real OTP delivery also remain unimplemented.
+
+## 30 November 2026 — Optional Society access request and push alerts
+
+### Implemented
+
+- Signup can optionally select an active, discoverable Society Space. The selection is stored as a request target, not as a membership; users can still complete signup without selecting a target.
+- After OTP verification, the app preserves the sign-in step. On the next sign-in it asks for the Society member number and submits the pending access request. The Explore Societies screen now uses the same member-number request form.
+- The API keeps requests pending for Chairperson approval, exposes them in the approver dashboard, and sends a generic FCM notification to registered Chairperson devices when push is configured.
+- The local development database applied migration 016. Flutter analysis/widget tests and the backend typecheck/build pass.
+
+### Concepts learned and remaining setup
+
+- **Intent versus authorization:** selecting a Society while registering records the user's intent. It does not create a membership or expose private data; the existing member-number request and Chairperson approval remain separate steps.
+- **Firebase Installation ID (FID):** the current Flutter Messaging API registers an app installation and emits its FID. The backend associates that identifier with the signed-in account; sign-out removes it. No applicant identity or member number is included in push content.
+- **Push versus in-app source of truth:** push delivery is a convenience alert. The pending request remains in PostgreSQL and appears in the authorized dashboard, so an unavailable push service does not lose the request.
+- Actual delivery still needs Firebase app configuration for Android/iOS, backend Application Default Credentials, and APNs setup for iOS. FCM delivery was not testable without those project credentials.
+
+## 9 December 2026 — Local password-reset workflow
+
+### Implemented
+
+- Connected the login screen's “Forgot password?” link to a reset screen.
+- Added API endpoints to request a reset code and submit the code with a new password. Requests use a generic response; only an active account with an already verified contact receives a development code.
+- The reset challenge is purpose-bound, stored as a keyed hash, expires after 10 minutes, and allows five verification attempts. Requests are throttled per API client and limited per account.
+- A successful reset stores an Argon2id hash, clears login lockout state, consumes the challenge, records a password-change audit event, and revokes all active sessions.
+- Validation uses the existing development OTP sink only. No real email/SMS provider was added, and the feature is not enabled for production.
+
+### Concepts learned
+
+- **Account enumeration:** a recovery endpoint must not reveal whether a username or email is registered. The request response stays generic; the local-only development code is an explicit test exception.
+- **One-time challenge:** a reset code is bound to the account and purpose, stored as a keyed hash, expires, has limited attempts, and can be consumed only once.
+- **Session revocation:** after a password reset, existing sessions are invalidated so a person who may have had access to the old password cannot continue using an old session.
+- **Development sink vs. delivery provider:** returning a code in a local API response is useful for testing, but it does not send an email/SMS and must not be used in production.
+
+## 9 December 2026 — Society payment and proof workflow
+
+### Implemented
+
+- Added two contribution paths: a Stitch-hosted Pay By Bank request (PayShap when enabled by the provider) and an image upload for manual bank-transfer proof.
+- Society receiving details are stored separately from funeral-case payout details. Chairpersons and Treasurers can edit them, and changes record the actor and changed field names.
+- Proofs are linked to a specific member contribution and remain pending until an authorized officer reviews them. Approval updates the contribution ledger; rejection does not.
+- Payment initiation amount and member/contribution association are selected by the backend. A Stitch `PaymentReceived` confirmation is verified with the Svix webhook signature before the ledger is updated; app redirects are not authoritative.
+- Scan to Pay remains a separate provider integration and is deferred. Stitch test credentials, the allowlisted HTTPS return URL, a reachable webhook, and per-Society merchant onboarding still need to be configured before real test payments can run.
+
+### Concepts learned
+
+- **Merchant versus Society account:** each Society's provider merchant configuration must route settlement to that Society's registered beneficiary account. The app should not pool Society money in a platform account.
+- **Webhook verification:** a provider sends a signed server-to-server notification. The API verifies the signature over the exact raw request body and processes event IDs idempotently; returning to the app is not evidence that funds arrived.
+- **Proof versus payment:** an uploaded receipt is a claim requiring officer review. It does not update the contribution ledger by itself.
+- **Idempotency and double-credit prevention:** provider events can be retried, so the database records unique event IDs and contribution updates run transactionally.
+- **Image permissions and size limits:** camera/photo access is requested only for receipt capture, accepted image formats are checked by the API, and stored proof images have a size limit and role-restricted access.
+
+## 9 December 2026 — Platform-admin Society onboarding
+
+### Implemented
+
+- Added a platform-admin-only mobile workflow to create a Society and its Space in onboarding, capture registered/contact/address information and the initial fee schedule/receiving account, and add initial officer member records with Society office roles.
+- Added transactional backend endpoints to load office roles, list pending Societies, create the initial setup, and explicitly activate a Society. Migration 018 stores registered details and audited create/activation events.
+- Activation is a separate, reasoned action. The API requires a Chairperson, Treasurer, current fee schedule, and receiving account before it activates the Society and Space.
+- Confirmed that setup officer records are not app accounts and do not grant private Space membership. Full-roster import, authority-document verification, and verified account linking remain separate workflows.
+
+### Concepts learned
+
+- **Authentication versus authorization:** `admin` is the login username for an existing account, while `platform_admin` is a separately granted and revocable permission. The database account ID is a UUID; usernames are not hardcoded IDs or passwords.
+- **Onboarding versus activation:** onboarding records are intentionally unavailable as active Society Spaces. A separate operator decision activates them only after required setup records are present.
+- **Transaction boundary:** Society, Space, starting fees, receiving account, officer member records/roles, and audit event are committed together so a partial setup is not left behind if one write fails.
+- **Governance records versus login access:** an officer title is a Society role, not an app identity or permission to sign in. Account linking and Space membership require their own authorized workflows.
+
+### Verification and next step
+
+- Backend type-check/build, Flutter analysis, and the focused onboarding/activation widget test passed. Migration 018 was applied to the local development database.
+- Full Flutter suite and an authenticated end-to-end create → onboarding visibility → activation test remain to be run with synthetic Society/member data. Do not use real bank or contact details in development.

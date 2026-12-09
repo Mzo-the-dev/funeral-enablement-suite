@@ -1,10 +1,16 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import 'app_colors.dart';
 import 'access_flow.dart';
+import 'password_reset_flow.dart';
+import 'payment_flow.dart';
+import 'platform_admin_society_onboarding.dart';
+import 'push_notification_client.dart';
 import 'registration_api.dart';
 
 void main() {
@@ -15,15 +21,6 @@ String societyGreetingFor(DateTime time) {
   if (time.hour < 12) return 'Good morning';
   if (time.hour < 18) return 'Good afternoon';
   return 'Good evening';
-}
-
-abstract final class AppColors {
-  static const background = Color(0xFFF7F5EF);
-  static const forest = Color(0xFF174B3A);
-  static const ink = Color(0xFF252A27);
-  static const muted = Color(0xFF606963);
-  static const border = Color(0xFFD7DDD8);
-  static const white = Color(0xFFFFFFFF);
 }
 
 class FuneralSpacesApp extends StatelessWidget {
@@ -235,8 +232,12 @@ class _LoginScreenState extends State<LoginScreen> {
                             alignment: Alignment.centerRight,
                             child: TextButton(
                               key: const Key('forgot-password-button'),
-                              onPressed: () =>
-                                  _showNotConnectedMessage('Password recovery'),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) =>
+                                      PasswordResetScreen(api: widget.api),
+                                ),
+                              ),
                               style: TextButton.styleFrom(
                                 foregroundColor: AppColors.forest,
                                 padding: const EdgeInsets.only(
@@ -373,6 +374,7 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
   String? _loadError;
   bool _isLoading = true;
   bool _isSigningOut = false;
+  bool _pendingRequestPromptChecked = false;
   int _selectedTab = 0;
   Map<String, dynamic> _profile = {};
 
@@ -381,6 +383,15 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
     super.initState();
     _loadSpaceTypes();
     _loadProfile();
+    unawaited(_registerPushNotifications());
+  }
+
+  Future<void> _registerPushNotifications() async {
+    final message = await PushNotificationClient.instance.register(
+      api: widget.api,
+      sessionToken: widget.sessionToken,
+    );
+    if (message != null && mounted) _showAccountMessage(message);
   }
 
   Future<void> _loadProfile() async {
@@ -435,11 +446,41 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+    if (mounted) await _checkPendingSocietyRequest();
+  }
+
+  Future<void> _checkPendingSocietyRequest() async {
+    if (_pendingRequestPromptChecked) return;
+    _pendingRequestPromptChecked = true;
+    try {
+      final result = await widget.api.getPendingSocietySpaceRequest(
+        widget.sessionToken,
+      );
+      final space = result['space'];
+      if (!mounted || space is! Map<String, dynamic>) return;
+      await _requestSocietyAccess(
+        context: context,
+        api: widget.api,
+        sessionToken: widget.sessionToken,
+        space: space,
+      );
+    } on RegistrationApiException catch (error) {
+      if (mounted) {
+        _showAccountMessage(
+          'Could not check your pending Space request. ${error.message}',
+        );
+      }
+    }
   }
 
   Future<void> _signOut() async {
     if (_isSigningOut) return;
     setState(() => _isSigningOut = true);
+    final pushError = await PushNotificationClient.instance.unregister(
+      api: widget.api,
+      sessionToken: widget.sessionToken,
+    );
+    if (pushError != null && mounted) _showAccountMessage(pushError);
     try {
       await widget.api.logout(widget.sessionToken);
     } on RegistrationApiException {
@@ -509,6 +550,23 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
         ),
         if (_profile['is_platform_admin'] == true) ...[
           const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const Key('platform-admin-society-onboarding'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PlatformAdminSocietyOnboardingScreen(
+                    api: widget.api,
+                    sessionToken: widget.sessionToken,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.domain_add, size: 18),
+              label: const Text('Set up a Society'),
+            ),
+          ),
+          const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
             child: OutlinedButton.icon(
@@ -871,6 +929,8 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
                   loadError: _loadError,
                   isLoading: _isLoading,
                   onRetry: _loadSpaceTypes,
+                  api: widget.api,
+                  sessionToken: widget.sessionToken,
                 ),
               ),
             );
@@ -1518,6 +1578,11 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
   Future<void> _signOut() async {
     if (_isSigningOut) return;
     setState(() => _isSigningOut = true);
+    final pushError = await PushNotificationClient.instance.unregister(
+      api: widget.api,
+      sessionToken: widget.sessionToken,
+    );
+    if (pushError != null && mounted) _showWorkspaceMessage(pushError);
     try {
       await widget.api.logout(widget.sessionToken);
     } on RegistrationApiException {
@@ -1594,6 +1659,31 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
     } on RegistrationApiException catch (error) {
       if (mounted) _showWorkspaceMessage(error.message);
     }
+  }
+
+  Future<void> _recordPayment() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PaymentMethodSelectionScreen(
+          api: widget.api,
+          spaceId: _spaceId,
+          sessionToken: widget.sessionToken,
+        ),
+      ),
+    );
+    if (changed == true && mounted) await _loadDashboard();
+  }
+
+  Future<void> _editSocietyPaymentAccount() async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => SocietyPaymentAccountSettingsScreen(
+          api: widget.api,
+          spaceId: _spaceId,
+          sessionToken: widget.sessionToken,
+        ),
+      ),
+    );
   }
 
   Future<void> _approveMembership(String requestId) async {
@@ -2945,6 +3035,20 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
               : 'Your contribution history.',
         ),
         const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            key: const Key('record-payment'),
+            onPressed: _recordPayment,
+            icon: const Icon(Icons.add, size: 17),
+            label: const Text('Record a Payment'),
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.forest,
+              foregroundColor: AppColors.white,
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
         if (_permissions['can_view_finances'] == true) ...[
           _panel(
             Column(
@@ -3034,6 +3138,15 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
                             fontSize: 9,
                           ),
                         ),
+                        if (_permissions['can_view_finances'] == true) ...[
+                          const SizedBox(height: 8),
+                          SocietyPaymentProofReviewPanel(
+                            api: widget.api,
+                            spaceId: _spaceId,
+                            sessionToken: widget.sessionToken,
+                            onReviewed: _loadDashboard,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -3293,6 +3406,18 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
             ],
           ),
         ),
+        if (_permissions['can_view_finances'] == true) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('manage-society-payment-account'),
+              onPressed: _editSocietyPaymentAccount,
+              icon: const Icon(Icons.account_balance_outlined),
+              label: const Text('Manage receiving bank details'),
+            ),
+          ),
+        ],
         if (_permissions['can_approve_memberships'] == true) ...[
           const SizedBox(height: 16),
           _buildMembershipApprovals(),
@@ -3770,6 +3895,8 @@ class SocietyDirectoryScreen extends StatelessWidget {
     required this.spaces,
     required this.isLoading,
     required this.onRetry,
+    required this.api,
+    required this.sessionToken,
     this.loadError,
   });
 
@@ -3777,6 +3904,8 @@ class SocietyDirectoryScreen extends StatelessWidget {
   final bool isLoading;
   final String? loadError;
   final VoidCallback onRetry;
+  final RegistrationApi api;
+  final String sessionToken;
 
   @override
   Widget build(BuildContext context) {
@@ -3832,24 +3961,63 @@ class SocietyDirectoryScreen extends StatelessWidget {
               style: TextStyle(color: AppColors.muted, fontSize: 13),
             )
           else
-            ...spaces.map((space) => _SocietyDirectoryCard(space: space)),
+            ...spaces.map(
+              (space) => _SocietyDirectoryCard(
+                space: space,
+                api: api,
+                sessionToken: sessionToken,
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _SocietyDirectoryCard extends StatelessWidget {
-  const _SocietyDirectoryCard({required this.space});
+class _SocietyDirectoryCard extends StatefulWidget {
+  const _SocietyDirectoryCard({
+    required this.space,
+    required this.api,
+    required this.sessionToken,
+  });
 
   final Map<String, dynamic> space;
+  final RegistrationApi api;
+  final String sessionToken;
+
+  @override
+  State<_SocietyDirectoryCard> createState() => _SocietyDirectoryCardState();
+}
+
+class _SocietyDirectoryCardState extends State<_SocietyDirectoryCard> {
+  bool _isSubmitting = false;
+  bool _requestSubmitted = false;
+
+  Future<void> _requestAccess() async {
+    final requestSent = await _requestSocietyAccess(
+      context: context,
+      api: widget.api,
+      sessionToken: widget.sessionToken,
+      space: widget.space,
+      onSubmitting: () {
+        if (mounted) setState(() => _isSubmitting = true);
+      },
+    );
+    if (mounted) {
+      setState(() {
+        _isSubmitting = false;
+        _requestSubmitted = requestSent;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final spaceId = space['space_id'] as String? ?? '';
-    final displayName = space['display_name'] as String? ?? 'Society Space';
+    final spaceId = widget.space['space_id'] as String? ?? '';
+    final displayName =
+        widget.space['display_name'] as String? ?? 'Society Space';
     final description =
-        space['public_description'] as String? ??
+        widget.space['public_description'] as String? ??
         'View public information about this Society Space.';
 
     return Container(
@@ -3908,23 +4076,28 @@ class _SocietyDirectoryCard extends StatelessWidget {
             alignment: Alignment.centerRight,
             child: FilledButton.icon(
               key: Key('request-society-access-$spaceId'),
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: Text(displayName),
-                  content: const Text(
-                    'Access requests are not connected yet. Public discovery does not grant access to members, covered lives, fees, or committee records.',
-                  ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('Close'),
+              onPressed: _isSubmitting || _requestSubmitted
+                  ? null
+                  : _requestAccess,
+              icon: _isSubmitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      _requestSubmitted
+                          ? Icons.check_circle_outline
+                          : Icons.lock_outline,
+                      size: 16,
                     ),
-                  ],
-                ),
+              label: Text(
+                _isSubmitting
+                    ? 'Sending request'
+                    : _requestSubmitted
+                    ? 'Request sent'
+                    : 'Request access',
               ),
-              icon: const Icon(Icons.lock_outline, size: 16),
-              label: const Text('Request access'),
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.forest,
                 foregroundColor: AppColors.white,
@@ -3934,10 +4107,132 @@ class _SocietyDirectoryCard extends StatelessWidget {
               ),
             ),
           ),
+          if (_requestSubmitted) ...[
+            const SizedBox(height: 7),
+            Text(
+              'Request sent for approval to $displayName.',
+              key: Key('society-request-confirmation-$spaceId'),
+              style: const TextStyle(
+                color: AppColors.forest,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
+}
+
+Future<bool> _requestSocietyAccess({
+  required BuildContext context,
+  required RegistrationApi api,
+  required String sessionToken,
+  required Map<String, dynamic> space,
+  VoidCallback? onSubmitting,
+}) async {
+  final spaceId = space['space_id'] as String? ?? '';
+  final displayName = space['display_name'] as String? ?? 'Society Space';
+  final memberNumber = await showDialog<String>(
+    context: context,
+    builder: (_) => _MemberNumberRequestDialog(spaceName: displayName),
+  );
+  if (memberNumber == null || !context.mounted) return false;
+  onSubmitting?.call();
+
+  try {
+    final result = await api.requestSocietyMembership(
+      spaceId: spaceId,
+      memberNumber: memberNumber,
+      sessionToken: sessionToken,
+    );
+    if (!context.mounted) return false;
+    var message = 'Request sent for approval to $displayName.';
+    switch (result['pushNotificationStatus']) {
+      case 'not_configured':
+        message += ' Approvers can see it in the app; push is not configured.';
+      case 'no_devices':
+        message +=
+            ' Approvers can see it in the app; no push device is registered.';
+      case 'failed':
+        message +=
+            ' Approvers can see it in the app, but push delivery failed.';
+    }
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+    return true;
+  } on RegistrationApiException catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
+    }
+    return false;
+  }
+}
+
+class _MemberNumberRequestDialog extends StatefulWidget {
+  const _MemberNumberRequestDialog({required this.spaceName});
+
+  final String spaceName;
+
+  @override
+  State<_MemberNumberRequestDialog> createState() =>
+      _MemberNumberRequestDialogState();
+}
+
+class _MemberNumberRequestDialogState
+    extends State<_MemberNumberRequestDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _memberNumber = TextEditingController();
+
+  @override
+  void dispose() {
+    _memberNumber.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Request access to ${widget.spaceName}'),
+    content: Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Enter your Society member number. Your request will stay pending until an authorized person approves it.',
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            key: const Key('society-request-member-number'),
+            controller: _memberNumber,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'Member number'),
+            validator: (value) => value == null || value.trim().isEmpty
+                ? 'Enter your member number'
+                : null,
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Not now'),
+      ),
+      FilledButton(
+        key: const Key('submit-society-access-request'),
+        onPressed: () {
+          if (_formKey.currentState?.validate() ?? false) {
+            Navigator.of(context).pop(_memberNumber.text.trim());
+          }
+        },
+        child: const Text('Send request'),
+      ),
+    ],
+  );
 }
 
 class _SocietyMonogramLogo extends StatelessWidget {

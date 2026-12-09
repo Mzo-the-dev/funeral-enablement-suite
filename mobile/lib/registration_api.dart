@@ -40,6 +40,22 @@ class RegistrationApi {
     return _post('/sessions', {'identity': identity, 'password': password});
   }
 
+  Future<Map<String, dynamic>> requestPasswordReset(String identity) {
+    return _post('/password-resets', {'identity': identity});
+  }
+
+  Future<Map<String, dynamic>> confirmPasswordReset({
+    required String identity,
+    required String code,
+    required String newPassword,
+  }) {
+    return _post('/password-resets/confirm', {
+      'identity': identity,
+      'code': code,
+      'newPassword': newPassword,
+    });
+  }
+
   Future<void> logout(String sessionToken) async {
     await _post('/sessions/logout', {'sessionToken': sessionToken});
   }
@@ -98,6 +114,48 @@ class RegistrationApi {
     );
   }
 
+  Future<List<Map<String, dynamic>>> listPlatformAdminOfficeRoles(
+    String sessionToken,
+  ) {
+    return _getList(
+      '/platform-admin/society-onboarding/roles',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> listPlatformAdminOnboardingSocieties(
+    String sessionToken,
+  ) {
+    return _getList(
+      '/platform-admin/societies/onboarding',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> createPlatformAdminSociety({
+    required String sessionToken,
+    required Map<String, Object?> society,
+  }) {
+    return _post(
+      '/platform-admin/societies',
+      society,
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 45),
+    );
+  }
+
+  Future<Map<String, dynamic>> activatePlatformAdminSociety({
+    required String sessionToken,
+    required String societyId,
+    required String reason,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}/activate',
+      {'reason': reason},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
   Future<List<Map<String, dynamic>>> listSpaceTypes() {
     return _getList('/spaces/types');
   }
@@ -113,12 +171,145 @@ class RegistrationApi {
     );
   }
 
+  Future<Map<String, dynamic>> getPendingSocietySpaceRequest(
+    String sessionToken,
+  ) {
+    return _getMap(
+      '/users/me/pending-space-request',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> registerPushDevice({
+    required String sessionToken,
+    required String installationId,
+    required String platform,
+  }) {
+    return _post(
+      '/users/me/push-devices',
+      {'installationId': installationId, 'platform': platform},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<void> unregisterPushDevice({
+    required String sessionToken,
+    required String installationId,
+  }) async {
+    await _post(
+      '/users/me/push-devices/unregister',
+      {'installationId': installationId},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
   Future<Map<String, dynamic>> getSocietyDashboard({
     required String spaceId,
     required String sessionToken,
   }) {
     return _getMap(
       '/spaces/${Uri.encodeComponent(spaceId)}/dashboard',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> getSocietyPaymentDetails({
+    required String spaceId,
+    required String sessionToken,
+  }) {
+    return _getMap(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-details',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> updateSocietyPaymentDetails({
+    required String spaceId,
+    required String sessionToken,
+    required Map<String, Object?> account,
+  }) {
+    return _post(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-details',
+      account,
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> submitSocietyPaymentProof({
+    required String spaceId,
+    required String sessionToken,
+    required String contributionId,
+    required double amount,
+    required String imageBase64,
+    required String imageMimeType,
+  }) {
+    return _post(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-proofs',
+      {
+        'contributionId': contributionId,
+        'amount': amount,
+        'imageBase64': imageBase64,
+        'imageMimeType': imageMimeType,
+      },
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 45),
+    );
+  }
+
+  Future<Map<String, dynamic>> initiateSocietyPayment({
+    required String spaceId,
+    required String sessionToken,
+    required String contributionId,
+  }) {
+    return _post(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payments',
+      {'contributionId': contributionId},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> getSocietyPaymentStatus({
+    required String spaceId,
+    required String paymentAttemptId,
+    required String sessionToken,
+  }) {
+    return _getMap(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payments/${Uri.encodeComponent(paymentAttemptId)}',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> listPendingSocietyPaymentProofs({
+    required String spaceId,
+    required String sessionToken,
+  }) {
+    return _getList(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-proofs/pending',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> getSocietyPaymentProofImage({
+    required String spaceId,
+    required String paymentProofId,
+    required String sessionToken,
+  }) {
+    return _getMap(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-proofs/${Uri.encodeComponent(paymentProofId)}/image',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> reviewSocietyPaymentProof({
+    required String spaceId,
+    required String paymentProofId,
+    required String sessionToken,
+    required String decision,
+    String? note,
+  }) {
+    return _post(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payment-proofs/${Uri.encodeComponent(paymentProofId)}/review',
+      {'decision': decision, 'note': ?note},
       headers: {'Authorization': 'Bearer $sessionToken'},
     );
   }
@@ -365,6 +556,7 @@ class RegistrationApi {
     String path,
     Map<String, Object?> payload, {
     Map<String, String> headers = const {},
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     try {
       final response = await http
@@ -373,7 +565,7 @@ class RegistrationApi {
             headers: {'content-type': 'application/json', ...headers},
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(timeout);
       final decoded = jsonDecode(response.body);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         final message = decoded is Map<String, dynamic>

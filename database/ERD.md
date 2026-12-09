@@ -1,6 +1,6 @@
 # Funeral Spaces account and registration ERD
 
-This document explains the PostgreSQL schema implemented by migrations `001_auth_registration.sql` through `011_society_covered_life_limit.sql`. It covers account registration/authentication, society onboarding records, active Space membership, audited member/covered-life maintenance, profile avatars, and funeral-case intake/review. Contribution and claim workflows remain future work.
+This diagram is a focused view of the account, registration, and Society-operation tables introduced through migration `011_society_covered_life_limit.sql`; it does not depict every later migration. Contribution/payment and operator-onboarding tables are described in [README.md](README.md), including migrations 017 and 018.
 
 ## 1. Relationship diagram
 
@@ -290,7 +290,7 @@ erDiagram
 | `funeral_case`              | Funeral registration, deceased match, payout snapshot, and approval status.            | A pending case assigned to the Vice Chairperson with a validated covered-life reference.                                                                                        |
 | `society_record_change`     | Actor-attributed audit snapshots for roster and covered-life writes.                   | Action, before/after JSONB, actor, target, and timestamp.                                                                                                                       |
 | `space_membership`          | Account authorization to one Space, with an explicit lifecycle.                        | Active member access, scoped to a society and optionally linked roster record.                                                                                                  |
-| `schema_migration`          | Applied database migration versions.                                                   | Versions `001_auth_registration` through `009_funeral_case_payout_constraint`.                                                                                                  |
+| `schema_migration`          | Applied database migration versions.                                                   | Versions `001_auth_registration` through `017_society_payments`.                                                                                                                |
 
 ## 4. Registration journey through the tables
 

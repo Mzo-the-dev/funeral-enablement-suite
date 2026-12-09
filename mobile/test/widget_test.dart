@@ -9,18 +9,32 @@ class _FakeRegistrationApi extends RegistrationApi {
 
   static bool verifyCalled = false;
   static bool loginCalled = false;
+  static bool passwordResetRequested = false;
+  static bool passwordResetCompleted = false;
+  static String? passwordResetIdentity;
+  static String? completedResetIdentity;
+  static String? completedResetCode;
+  static String? completedResetPassword;
   static bool logoutCalled = false;
+  static bool registerCalled = false;
+  static Map<String, Object?>? registrationPayload;
+  static bool membershipRequestCalled = false;
+  static String? membershipRequestMemberNumber;
+  static Map<String, dynamic>? pendingSocietyRequest;
   static bool profileUpdateCalled = false;
   static bool memberCreateCalled = false;
   static bool coveredLifeCreateCalled = false;
   static Map<String, Object?>? coveredLifeRegistration;
   static bool funeralCaseCreateCalled = false;
   static bool funeralPayoutCompleteCalled = false;
+  static bool paymentAccountUpdateCalled = false;
   static Map<String, Object?>? funeralCaseRegistration;
   static String preferredName = 'Amahle';
   static String? loginIdentity;
   static bool isPlatformAdmin = false;
   static bool platformAdminLinkCalled = false;
+  static bool platformAdminSocietyCreated = false;
+  static bool platformAdminSocietyActivated = false;
 
   @override
   Future<Map<String, dynamic>> login({
@@ -33,9 +47,54 @@ class _FakeRegistrationApi extends RegistrationApi {
   }
 
   @override
+  Future<Map<String, dynamic>> requestPasswordReset(String identity) async {
+    passwordResetRequested = true;
+    passwordResetIdentity = identity;
+    return {
+      'status': 'accepted',
+      'message': 'If an active account with a verified contact exists, a reset code has been requested.',
+      'otpForDevelopment': '987654',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> confirmPasswordReset({
+    required String identity,
+    required String code,
+    required String newPassword,
+  }) async {
+    passwordResetCompleted = true;
+    completedResetIdentity = identity;
+    completedResetCode = code;
+    completedResetPassword = newPassword;
+    return {
+      'status': 'reset',
+      'message': 'Password updated. Sign in with your new password.',
+    };
+  }
+
+  @override
   Future<void> logout(String sessionToken) async {
     logoutCalled = true;
   }
+
+  @override
+  Future<Map<String, dynamic>> getPendingSocietySpaceRequest(
+    String sessionToken,
+  ) async => {'space': pendingSocietyRequest};
+
+  @override
+  Future<Map<String, dynamic>> registerPushDevice({
+    required String sessionToken,
+    required String installationId,
+    required String platform,
+  }) async => {'status': 'registered'};
+
+  @override
+  Future<void> unregisterPushDevice({
+    required String sessionToken,
+    required String installationId,
+  }) async {}
 
   @override
   Future<Map<String, dynamic>> getMyProfile(String sessionToken) async => {
@@ -93,6 +152,56 @@ class _FakeRegistrationApi extends RegistrationApi {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> listPlatformAdminOfficeRoles(
+    String sessionToken,
+  ) async => [
+    {'role_code': 'chairperson', 'display_name': 'Chairperson'},
+    {'role_code': 'vice_chairperson', 'display_name': 'Vice Chairperson'},
+    {'role_code': 'secretary', 'display_name': 'Secretary'},
+    {'role_code': 'treasurer', 'display_name': 'Treasurer'},
+    {'role_code': 'claim_assessor', 'display_name': 'Claim Assessor'},
+    {'role_code': 'claim_approver', 'display_name': 'Claim Approver'},
+  ];
+
+  @override
+  Future<List<Map<String, dynamic>>> listPlatformAdminOnboardingSocieties(
+    String sessionToken,
+  ) async => _FakeRegistrationApi.platformAdminSocietyActivated
+      ? []
+      : [
+          {
+            'society_id': 'onboarding-society-id',
+            'society_name': 'New Society',
+            'society_code': 'NEW-SOCIETY',
+            'space_name': 'New Society Space',
+            'has_receiving_account': true,
+            'office_assignments': [
+              {'role_code': 'chairperson'},
+              {'role_code': 'treasurer'},
+            ],
+          },
+        ];
+
+  @override
+  Future<Map<String, dynamic>> createPlatformAdminSociety({
+    required String sessionToken,
+    required Map<String, Object?> society,
+  }) async {
+    platformAdminSocietyCreated = true;
+    return {'society_id': 'new-society-id', 'status': 'onboarding'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> activatePlatformAdminSociety({
+    required String sessionToken,
+    required String societyId,
+    required String reason,
+  }) async {
+    platformAdminSocietyActivated = true;
+    return {'society_id': societyId, 'status': 'active'};
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> listSpaceTypes() async => [
     {'code': 'society', 'display_name': 'Society Space'},
     {'code': 'parlour', 'display_name': 'Parlour Space'},
@@ -115,13 +224,28 @@ class _FakeRegistrationApi extends RegistrationApi {
       [];
 
   @override
-  Future<Map<String, dynamic>> register(Map<String, Object?> payload) async => {
-    'registrationId': '00000000-0000-4000-8000-000000000001',
-    'status': 'pending_verification',
-    'channel': payload['verificationChannel'],
-    'destination': 'a•••@example.org',
-    'otpForDevelopment': '123456',
-  };
+  Future<Map<String, dynamic>> register(Map<String, Object?> payload) async {
+    registerCalled = true;
+    registrationPayload = payload;
+    return {
+      'registrationId': '00000000-0000-4000-8000-000000000001',
+      'status': 'pending_verification',
+      'channel': payload['verificationChannel'],
+      'destination': 'a•••@example.org',
+      'otpForDevelopment': '123456',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestSocietyMembership({
+    required String spaceId,
+    required String memberNumber,
+    required String sessionToken,
+  }) async {
+    membershipRequestCalled = true;
+    membershipRequestMemberNumber = memberNumber;
+    return {'status': 'pending', 'pushNotificationStatus': 'no_devices'};
+  }
 
   @override
   Future<Map<String, dynamic>> verify({
@@ -342,6 +466,95 @@ class _DashboardApi extends _ActiveMembershipApi {
   };
 
   @override
+  Future<Map<String, dynamic>> getSocietyPaymentDetails({
+    required String spaceId,
+    required String sessionToken,
+  }) async => {
+    'bank_account': {
+      'bank_name': 'Capitec Bank',
+      'account_name': 'Stronger Together Society',
+      'account_number': '1234567890',
+      'branch_code': '470010',
+    },
+    'monthly_contribution': 250,
+    'next_contribution': {
+      'contribution_id': 'contribution-2026-11',
+      'period_start': '2026-11-01',
+      'amount_due': '250.00',
+      'amount_paid': '0.00',
+      'amount_remaining': '250.00',
+      'status': 'unpaid',
+    },
+    'can_manage_payment_account': false,
+    'can_review_payment_proofs': false,
+    'stitch_available': false,
+  };
+
+  @override
+  Future<Map<String, dynamic>> updateSocietyPaymentDetails({
+    required String spaceId,
+    required String sessionToken,
+    required Map<String, Object?> account,
+  }) async {
+    _FakeRegistrationApi.paymentAccountUpdateCalled = true;
+    return {'bank_account': account};
+  }
+
+  @override
+  Future<Map<String, dynamic>> submitSocietyPaymentProof({
+    required String spaceId,
+    required String sessionToken,
+    required String contributionId,
+    required double amount,
+    required String imageBase64,
+    required String imageMimeType,
+  }) async {
+    return {'status': 'pending_review'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> initiateSocietyPayment({
+    required String spaceId,
+    required String sessionToken,
+    required String contributionId,
+  }) async => {
+    'payment_attempt_id': 'payment-attempt-1',
+    'payment_url': 'https://payments.example.test/request',
+    'amount': 250,
+    'period_start': '2026-11-01',
+    'status': 'pending',
+  };
+
+  @override
+  Future<Map<String, dynamic>> getSocietyPaymentStatus({
+    required String spaceId,
+    required String paymentAttemptId,
+    required String sessionToken,
+  }) async => {'status': 'pending'};
+
+  @override
+  Future<List<Map<String, dynamic>>> listPendingSocietyPaymentProofs({
+    required String spaceId,
+    required String sessionToken,
+  }) async => [];
+
+  @override
+  Future<Map<String, dynamic>> getSocietyPaymentProofImage({
+    required String spaceId,
+    required String paymentProofId,
+    required String sessionToken,
+  }) async => {'image_base64': '', 'image_mime_type': 'image/jpeg'};
+
+  @override
+  Future<Map<String, dynamic>> reviewSocietyPaymentProof({
+    required String spaceId,
+    required String paymentProofId,
+    required String sessionToken,
+    required String decision,
+    String? note,
+  }) async => {'status': decision == 'approve' ? 'approved' : 'rejected'};
+
+  @override
   Future<List<Map<String, dynamic>>> listActiveSocietyMembers({
     required String spaceId,
     required String sessionToken,
@@ -544,6 +757,82 @@ void main() {
     expect(find.text('Account link repaired'), findsOneWidget);
   });
 
+  testWidgets('platform admin can open the Society onboarding workflow', (
+    tester,
+  ) async {
+    _FakeRegistrationApi.isPlatformAdmin = true;
+    _FakeRegistrationApi.platformAdminSocietyActivated = false;
+    _FakeRegistrationApi.platformAdminSocietyCreated = false;
+    addTearDown(() {
+      _FakeRegistrationApi.isPlatformAdmin = false;
+      _FakeRegistrationApi.platformAdminSocietyActivated = false;
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SpacesLandingScreen(
+          api: _ActiveMembershipApi(),
+          sessionToken: 'test-session-token',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final spaces = find.byKey(const Key('spaces-tab-content'));
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('platform-admin-society-onboarding')),
+      120,
+      scrollable: find.descendant(
+        of: spaces,
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.tap(
+      find.byKey(const Key('platform-admin-society-onboarding')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Society onboarding'), findsOneWidget);
+    expect(find.byKey(const Key('onboard-society-code')), findsOneWidget);
+    expect(
+      find.byKey(const Key('onboard-registration-number')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('onboard-bank-name')), findsOneWidget);
+    expect(find.byKey(const Key('officer-role-0-chairperson')), findsOneWidget);
+    expect(find.byKey(const Key('officer-role-0-treasurer')), findsOneWidget);
+    expect(
+      find.textContaining('does not create user accounts'),
+      findsOneWidget,
+    );
+    expect(_FakeRegistrationApi.platformAdminSocietyCreated, isFalse);
+    final activateButton = find.byKey(
+      const Key('activate-society-onboarding-society-id'),
+    );
+    await tester.scrollUntilVisible(
+      activateButton,
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(activateButton);
+    await tester.pumpAndSettle();
+    await tester.tap(activateButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('society-activation-reason')),
+      'Reviewed the initial details and assigned officers',
+    );
+    await tester.tap(find.byKey(const Key('confirm-society-activation')));
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.platformAdminSocietyActivated, isTrue);
+    await tester.scrollUntilVisible(
+      find.text('No Societies are awaiting activation.'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('No Societies are awaiting activation.'), findsOneWidget);
+  });
+
   testWidgets('ordinary account does not see platform admin repair tools', (
     tester,
   ) async {
@@ -559,6 +848,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('platform-admin-tools')), findsNothing);
+    expect(
+      find.byKey(const Key('platform-admin-society-onboarding')),
+      findsNothing,
+    );
   });
 
   testWidgets('starts with username and password login and a signup link', (
@@ -591,6 +884,85 @@ void main() {
     expect(loginRect.top, greaterThanOrEqualTo(forgotRect.bottom));
   });
 
+  testWidgets('forgot password requests a code and completes a reset', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(440, 956);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    _FakeRegistrationApi.passwordResetRequested = false;
+    _FakeRegistrationApi.passwordResetCompleted = false;
+    _FakeRegistrationApi.passwordResetIdentity = null;
+    _FakeRegistrationApi.completedResetIdentity = null;
+    _FakeRegistrationApi.completedResetCode = null;
+    _FakeRegistrationApi.completedResetPassword = null;
+
+    await tester.pumpWidget(
+      const FuneralSpacesApp(api: _FakeRegistrationApi()),
+    );
+    await tester.tap(find.byKey(const Key('forgot-password-button')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('password-reset-identity')),
+      'testperson',
+    );
+    await tester.tap(find.byKey(const Key('request-password-reset-code')));
+    await tester.pumpAndSettle();
+
+    expect(_FakeRegistrationApi.passwordResetRequested, isTrue);
+    expect(_FakeRegistrationApi.passwordResetIdentity, 'testperson');
+    expect(
+      find.byKey(const Key('password-reset-development-code')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'If an active account with a verified contact exists, a reset code has been requested.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('password-reset-code')),
+      '987654',
+    );
+    await tester.enterText(
+      find.byKey(const Key('password-reset-new-password')),
+      'new-safe-password',
+    );
+    await tester.enterText(
+      find.byKey(const Key('password-reset-confirm-password')),
+      'different-password',
+    );
+    await tester.ensureVisible(find.byKey(const Key('confirm-password-reset')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-password-reset')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Passwords do not match'), findsOneWidget);
+    expect(_FakeRegistrationApi.passwordResetCompleted, isFalse);
+
+    await tester.enterText(
+      find.byKey(const Key('password-reset-confirm-password')),
+      'new-safe-password',
+    );
+    await tester.ensureVisible(find.byKey(const Key('confirm-password-reset')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm-password-reset')));
+    await tester.pumpAndSettle();
+
+    expect(_FakeRegistrationApi.passwordResetCompleted, isTrue);
+    expect(_FakeRegistrationApi.completedResetIdentity, 'testperson');
+    expect(_FakeRegistrationApi.completedResetCode, '987654');
+    expect(_FakeRegistrationApi.completedResetPassword, 'new-safe-password');
+    expect(find.text('Password updated'), findsOneWidget);
+    expect(
+      find.byKey(const Key('password-reset-back-to-login')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('signup link still opens the registration form', (tester) async {
     tester.view.physicalSize = const Size(440, 956);
     tester.view.devicePixelRatio = 1;
@@ -614,6 +986,7 @@ void main() {
     _FakeRegistrationApi.loginCalled = false;
     _FakeRegistrationApi.logoutCalled = false;
     _FakeRegistrationApi.loginIdentity = null;
+    _FakeRegistrationApi.membershipRequestCalled = false;
 
     await tester.pumpWidget(
       const FuneralSpacesApp(api: _FakeRegistrationApi()),
@@ -654,11 +1027,22 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('Access requests are not connected yet'),
+      find.byKey(const Key('society-request-member-number')),
       findsOneWidget,
     );
-    await tester.tap(find.text('Close'));
+    await tester.enterText(
+      find.byKey(const Key('society-request-member-number')),
+      'STS-123',
+    );
+    await tester.tap(find.byKey(const Key('submit-society-access-request')));
     await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.membershipRequestCalled, isTrue);
+    expect(_FakeRegistrationApi.membershipRequestMemberNumber, 'STS-123');
+    expect(
+      find.byKey(const Key('society-request-confirmation-demo-space-id')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('no push device is registered'), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
 
@@ -675,6 +1059,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(_FakeRegistrationApi.logoutCalled, isTrue);
     expect(find.text('Welcome back'), findsOneWidget);
+  });
+
+  testWidgets('login prompts for the member number on a pending target', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(440, 956);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    _FakeRegistrationApi.membershipRequestCalled = false;
+    _FakeRegistrationApi.pendingSocietyRequest = {
+      'space_id': 'demo-space-id',
+      'display_name': 'Stronger Together Society',
+    };
+    addTearDown(() => _FakeRegistrationApi.pendingSocietyRequest = null);
+
+    await tester.pumpWidget(
+      const FuneralSpacesApp(api: _FakeRegistrationApi()),
+    );
+    await tester.enterText(
+      find.byKey(const Key('identity-field')),
+      'amahle@example.org',
+    );
+    await tester.enterText(
+      find.byKey(const Key('password-field')),
+      'safe-password-123',
+    );
+    await tester.tap(find.byKey(const Key('login-button')));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Request access to Stronger Together Society'),
+      findsOneWidget,
+    );
+    await tester.enterText(
+      find.byKey(const Key('society-request-member-number')),
+      'STS-123',
+    );
+    await tester.tap(find.byKey(const Key('submit-society-access-request')));
+    await tester.pumpAndSettle();
+
+    expect(_FakeRegistrationApi.membershipRequestCalled, isTrue);
+    expect(_FakeRegistrationApi.membershipRequestMemberNumber, 'STS-123');
+    expect(
+      find.textContaining(
+        'Request sent for approval to Stronger Together Society.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows the linked society as an active Space', (tester) async {
@@ -782,9 +1215,36 @@ void main() {
     await tester.tap(find.byKey(const Key('society-tab-contributions')));
     await tester.pumpAndSettle();
     expect(find.text('R6000.00 of R6500.00'), findsOneWidget);
+    expect(find.byKey(const Key('record-payment')), findsOneWidget);
     expect(find.text('Your contribution history'), findsOneWidget);
     expect(find.text('R250.00 paid of R250.00'), findsOneWidget);
     expect(find.text('Lindiwe Mokoena'), findsNothing);
+    await tester.tap(find.byKey(const Key('record-payment')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pay Society Account'), findsOneWidget);
+    expect(find.text('Upload Receipt/Proof of payment'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('pay-society-account-option')));
+    await tester.pumpAndSettle();
+    expect(find.text('Capitec Bank'), findsOneWidget);
+    expect(find.text('1234567890'), findsOneWidget);
+    expect(find.text('R250.00'), findsWidgets);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('stitch-pay-button')))
+          .onPressed,
+      isNull,
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('upload-payment-proof-option')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('payment-proof-camera')), findsOneWidget);
+    expect(find.byKey(const Key('payment-proof-gallery')), findsOneWidget);
+    expect(find.byKey(const Key('submit-payment-proof')), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('society-tab-cases')));
     await tester.pumpAndSettle();
@@ -796,6 +1256,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('STS-036'), findsOneWidget);
     expect(find.text('R1000.00'), findsOneWidget);
+    expect(
+      find.byKey(const Key('manage-society-payment-account')),
+      findsOneWidget,
+    );
+    _FakeRegistrationApi.paymentAccountUpdateCalled = false;
+    await tester.tap(find.byKey(const Key('manage-society-payment-account')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('society-account-number')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('save-society-payment-account')));
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.paymentAccountUpdateCalled, isTrue);
     expect(find.text('Membership applications'), findsNothing);
   });
 
@@ -1135,6 +1606,8 @@ void main() {
     'valid registration details call the API and open code verification',
     (tester) async {
       _FakeRegistrationApi.verifyCalled = false;
+      _FakeRegistrationApi.registerCalled = false;
+      _FakeRegistrationApi.registrationPayload = null;
       useTallTestViewport(tester);
       await tester.pumpWidget(
         const MaterialApp(
@@ -1164,7 +1637,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Society Space').last);
       await tester.pumpAndSettle();
-      await fill('registration-space-question-0', 'Example Society');
+      await tester.tap(find.byKey(const Key('registration-target-society')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stronger Together Society').last);
+      await tester.pumpAndSettle();
       await fill('registration-space-question-1', 'Member');
       await fill('registration-email', 'amahle@example.org');
       await fill('registration-phone', '0821234567');
@@ -1182,6 +1658,17 @@ void main() {
       await tester.tap(find.byKey(const Key('registration-continue')));
       await tester.pumpAndSettle();
 
+      expect(_FakeRegistrationApi.registerCalled, isTrue);
+      expect(
+        _FakeRegistrationApi.registrationPayload?['requestedSpaceId'],
+        'demo-space-id',
+      );
+      expect(
+        (_FakeRegistrationApi.registrationPayload?['answers']
+                as Map<String, Object?>)
+            .containsKey('society_reference'),
+        isFalse,
+      );
       expect(find.text('Confirm your email'), findsOneWidget);
       expect(find.byKey(const Key('registration-otp')), findsOneWidget);
       expect(find.text('Development code: 123456'), findsOneWidget);

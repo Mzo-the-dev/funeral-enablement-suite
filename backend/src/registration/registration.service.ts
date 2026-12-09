@@ -14,6 +14,8 @@ import { PoolClient } from 'pg';
 import { DatabaseService } from '../database/database.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
+import { RequestPasswordResetDto } from './dto/request-password-reset.dto';
+import { ConfirmPasswordResetDto } from './dto/confirm-password-reset.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { VerifyRegistrationDto } from './dto/verify-registration.dto';
 import { CreateCoveredLifeDto } from './dto/create-covered-life.dto';
@@ -23,8 +25,10 @@ import { UpdateCoveredLifeDto } from './dto/update-covered-life.dto';
 import { UpdateSocietyMemberDto } from './dto/update-society-member.dto';
 import { PlatformAdminLinkDto } from './dto/platform-admin-link.dto';
 import { PlatformAdminLinkPreviewDto } from './dto/platform-admin-link-preview.dto';
+import { RegisterPushDeviceDto } from './dto/register-push-device.dto';
+import { PushNotificationService } from './push-notification.service';
 
-interface SocietyAccessRow {
+export interface SocietyAccessRow {
   society_id: string;
   user_id: string;
   space_id: string;
@@ -65,6 +69,10 @@ interface ChallengeRow {
   max_attempts: number;
   consumed_at: Date | null;
   invalidated_at: Date | null;
+}
+
+interface PasswordResetChallengeRow extends ChallengeRow {
+  user_id: string;
 }
 
 interface LoginRow {
@@ -124,10 +132,17 @@ interface PlatformAdminLinkTargetRow {
 
 @Injectable()
 export class RegistrationService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly pushNotifications: PushNotificationService,
+  ) {}
 
   async register(input: RegisterDto): Promise<Record<string, unknown>> {
     this.requireDevelopmentOtpSink();
+    const requestedSpaceId = input.requestedSpaceId?.trim() || null;
+    if (requestedSpaceId && input.spaceCode !== 'society') {
+      throw new BadRequestException('Only a Society Space can be selected for an access request.');
+    }
     const email = input.email.trim().toLowerCase();
     const phone = normalizeSouthAfricanPhone(input.phone);
     const username = input.username.trim().toLowerCase();
@@ -147,6 +162,22 @@ export class RegistrationService {
         );
         if (type.rowCount !== 1) throw new BadRequestException('That Space type is not available.');
         const spaceTypeId = type.rows[0].space_type_id;
+
+        if (requestedSpaceId) {
+          const targetSpace = await client.query(
+            `SELECT space.space_id
+               FROM funeral_spaces.space space
+               JOIN funeral_spaces.space_type type USING (space_type_id)
+               JOIN funeral_spaces.society society USING (society_id)
+              WHERE space.space_id = $1 AND type.code = 'society'
+                AND space.status = 'active' AND space.is_discoverable = true
+                AND society.status = 'active'`,
+            [requestedSpaceId],
+          );
+          if (targetSpace.rowCount !== 1) {
+            throw new BadRequestException('Select an available Society Space or continue without one.');
+          }
+        }
 
         const form = await client.query<{ form_version_id: string }>(
           `SELECT form_version_id
@@ -218,10 +249,10 @@ export class RegistrationService {
 
         const registration = await client.query<{ registration_id: string }>(
           `INSERT INTO funeral_spaces.registration_submission
-             (user_id, space_type_id, form_version_id, verification_contact_id)
-           VALUES ($1, $2, $3, $4)
+             (user_id, space_type_id, form_version_id, verification_contact_id, requested_space_id)
+           VALUES ($1, $2, $3, $4, $5)
            RETURNING registration_id`,
-          [userId, spaceTypeId, formVersionId, contactId],
+          [userId, spaceTypeId, formVersionId, contactId, requestedSpaceId],
         );
         const registrationId = registration.rows[0].registration_id;
 
@@ -451,6 +482,222 @@ export class RegistrationService {
 
     if (!result) throw new UnauthorizedException('Invalid username/email or password.');
     return result;
+  }
+
+  async requestPasswordReset(
+    input: RequestPasswordResetDto,
+  ): Promise<{ status: string; message: string; otpForDevelopment?: string }> {
+    this.requireDevelopmentOtpSink();
+    const identity = input.identity.trim().toLowerCase();
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const challengeId = randomUUID();
+    const pepper = this.otpPepper();
+
+    const codeCreated = await this.database.transaction(async (client) => {
+      const accountResult = await client.query<{
+        user_id: string;
+        contact_id: string;
+        contact_type: 'email' | 'phone';
+      }>(
+        `WITH candidate AS (
+           SELECT user_id, 1 AS priority
+             FROM funeral_spaces.auth_login_identifier
+            WHERE normalized_value = $1
+           UNION ALL
+           SELECT contact.user_id, 2 AS priority
+             FROM funeral_spaces.user_contact contact
+            WHERE contact.contact_type = 'email'
+              AND contact.normalized_value = $1
+              AND contact.is_verified = true
+              AND NOT EXISTS (
+                SELECT 1 FROM funeral_spaces.auth_login_identifier
+                 WHERE normalized_value = $1
+              )
+         )
+         SELECT account.user_id, verified_contact.contact_id,
+                verified_contact.contact_type
+           FROM candidate
+           JOIN funeral_spaces.app_user account ON account.user_id = candidate.user_id
+           JOIN funeral_spaces.auth_credential credential ON credential.user_id = account.user_id
+           JOIN LATERAL (
+             SELECT contact.contact_id, contact.contact_type
+               FROM funeral_spaces.user_contact contact
+              WHERE contact.user_id = account.user_id AND contact.is_verified = true
+              ORDER BY contact.is_primary DESC,
+                       CASE contact.contact_type WHEN 'email' THEN 0 ELSE 1 END
+              LIMIT 1
+           ) verified_contact ON true
+          WHERE account.status = 'active'
+          ORDER BY candidate.priority
+          LIMIT 1
+          FOR UPDATE OF account`,
+        [identity],
+      );
+      const account = accountResult.rows[0];
+      if (!account) {
+        await client.query(
+          `INSERT INTO funeral_spaces.auth_event (event_type)
+           VALUES ('password_reset_requested')`,
+        );
+        return false;
+      }
+
+      const recentRequests = await client.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+           FROM funeral_spaces.auth_event
+          WHERE user_id = $1
+            AND event_type = 'password_reset_requested'
+            AND occurred_at > now() - interval '1 hour'`,
+        [account.user_id],
+      );
+      await client.query(
+        `INSERT INTO funeral_spaces.auth_event (user_id, event_type)
+         VALUES ($1, 'password_reset_requested')`,
+        [account.user_id],
+      );
+      if (recentRequests.rows[0].count >= 5) return false;
+
+      await client.query(
+        `UPDATE funeral_spaces.verification_challenge
+            SET invalidated_at = now()
+          WHERE user_id = $1 AND purpose = 'password_reset'
+            AND consumed_at IS NULL AND invalidated_at IS NULL`,
+        [account.user_id],
+      );
+      await client.query(
+        `INSERT INTO funeral_spaces.verification_challenge
+           (challenge_id, user_id, contact_id, channel, purpose, delivery_status,
+            code_hash, sent_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'password_reset', 'sent', $5,
+                 now(), now() + interval '10 minutes')`,
+        [
+          challengeId,
+          account.user_id,
+          account.contact_id,
+          account.contact_type === 'email' ? 'email' : 'sms',
+          hashOtp(pepper, challengeId, code),
+        ],
+      );
+      return true;
+    });
+
+    return {
+      status: 'accepted',
+      message: 'If an active account with a verified contact exists, a reset code has been requested.',
+      ...(codeCreated ? { otpForDevelopment: code } : {}),
+    };
+  }
+
+  async confirmPasswordReset(
+    input: ConfirmPasswordResetDto,
+  ): Promise<{ status: string; message: string }> {
+    this.requireDevelopmentOtpSink();
+    const identity = input.identity.trim().toLowerCase();
+    const pepper = this.otpPepper();
+
+    const reset = await this.database.transaction(async (client) => {
+      const result = await client.query<PasswordResetChallengeRow>(
+        `WITH candidate AS (
+           SELECT user_id, 1 AS priority
+             FROM funeral_spaces.auth_login_identifier
+            WHERE normalized_value = $1
+           UNION ALL
+           SELECT contact.user_id, 2 AS priority
+             FROM funeral_spaces.user_contact contact
+            WHERE contact.contact_type = 'email'
+              AND contact.normalized_value = $1
+              AND contact.is_verified = true
+              AND NOT EXISTS (
+                SELECT 1 FROM funeral_spaces.auth_login_identifier
+                 WHERE normalized_value = $1
+              )
+         )
+         SELECT challenge.challenge_id, challenge.user_id, challenge.contact_id,
+                challenge.code_hash, challenge.delivery_status, challenge.expires_at,
+                challenge.attempt_count, challenge.max_attempts,
+                challenge.consumed_at, challenge.invalidated_at
+           FROM candidate
+           JOIN funeral_spaces.app_user account ON account.user_id = candidate.user_id
+           JOIN funeral_spaces.auth_credential credential ON credential.user_id = account.user_id
+           JOIN funeral_spaces.verification_challenge challenge ON challenge.user_id = account.user_id
+          WHERE account.status = 'active' AND challenge.purpose = 'password_reset'
+          ORDER BY candidate.priority, challenge.created_at DESC
+          LIMIT 1
+          FOR UPDATE OF account, credential, challenge`,
+        [identity],
+      );
+      const challenge = result.rows[0];
+      if (
+        !challenge ||
+        challenge.delivery_status !== 'sent' ||
+        challenge.consumed_at ||
+        challenge.invalidated_at
+      ) {
+        return false;
+      }
+
+      if (
+        new Date(challenge.expires_at).getTime() <= Date.now() ||
+        challenge.attempt_count >= challenge.max_attempts
+      ) {
+        await client.query(
+          `UPDATE funeral_spaces.verification_challenge
+              SET invalidated_at = now()
+            WHERE challenge_id = $1`,
+          [challenge.challenge_id],
+        );
+        return false;
+      }
+
+      const submittedHash = hashOtp(pepper, challenge.challenge_id, input.code);
+      if (!safeHashEquals(challenge.code_hash, submittedHash)) {
+        await client.query(
+          `UPDATE funeral_spaces.verification_challenge
+              SET attempt_count = attempt_count + 1,
+                  invalidated_at = CASE
+                    WHEN attempt_count + 1 >= max_attempts THEN now()
+                    ELSE NULL
+                  END
+            WHERE challenge_id = $1`,
+          [challenge.challenge_id],
+        );
+        return false;
+      }
+
+      const passwordHash = await argon2.hash(input.newPassword, {
+        type: argon2.argon2id,
+      });
+      await client.query(
+        `UPDATE funeral_spaces.auth_credential
+            SET password_hash = $2, password_changed_at = now(),
+                failed_login_count = 0, locked_until = NULL, updated_at = now()
+          WHERE user_id = $1`,
+        [challenge.user_id, passwordHash],
+      );
+      await client.query(
+        `UPDATE funeral_spaces.verification_challenge
+            SET consumed_at = now()
+          WHERE challenge_id = $1`,
+        [challenge.challenge_id],
+      );
+      await client.query(
+        `UPDATE funeral_spaces.auth_session
+            SET revoked_at = now(), last_seen_at = now()
+          WHERE user_id = $1 AND revoked_at IS NULL`,
+        [challenge.user_id],
+      );
+      await client.query(
+        `INSERT INTO funeral_spaces.auth_event (user_id, event_type)
+         VALUES ($1, 'password_changed')`,
+        [challenge.user_id],
+      );
+      return true;
+    });
+
+    if (!reset) {
+      throw new UnauthorizedException('The reset code is invalid, expired, or already used.');
+    }
+    return { status: 'reset', message: 'Password updated. Sign in with your new password.' };
   }
 
   async logout(sessionToken: string): Promise<{ status: string }> {
@@ -1261,7 +1508,7 @@ export class RegistrationService {
     spaceId: string,
     sessionToken: string | undefined,
     requestedMemberNumber: string,
-  ): Promise<{ status: string }> {
+  ): Promise<{ status: string; pushNotificationStatus: string }> {
     if (!sessionToken?.trim()) throw new UnauthorizedException('A valid session is required.');
     const normalizedMemberNumber = requestedMemberNumber.trim().toUpperCase();
     if (normalizedMemberNumber.length < 1 || normalizedMemberNumber.length > 80) {
@@ -1292,7 +1539,142 @@ export class RegistrationService {
     if (created.rowCount !== 1) {
       throw new ConflictException('A request could not be submitted. You may already have access or a pending request.');
     }
-    return { status: 'pending' };
+
+    const approverDevices = await this.database.query<{ installation_id: string }>(
+      `SELECT DISTINCT device.firebase_installation_id AS installation_id
+         FROM funeral_spaces.space space
+         JOIN funeral_spaces.society_office_assignment assignment
+           ON assignment.society_id = space.society_id
+          AND assignment.role_code = 'chairperson'
+          AND assignment.ended_at IS NULL
+          AND assignment.effective_from <= current_date
+         JOIN funeral_spaces.society_member member
+           ON member.member_id = assignment.member_id
+          AND member.society_id = assignment.society_id
+          AND member.status = 'active'
+         JOIN funeral_spaces.space_membership membership
+           ON membership.society_id = assignment.society_id
+          AND membership.society_member_id = member.member_id
+          AND membership.status = 'active'
+         JOIN funeral_spaces.app_user account
+           ON account.user_id = membership.user_id
+          AND account.status = 'active'
+         JOIN funeral_spaces.auth_session session
+           ON session.user_id = account.user_id
+          AND session.revoked_at IS NULL
+          AND session.expires_at > now()
+         JOIN funeral_spaces.push_device_token device
+           ON device.user_id = account.user_id
+        WHERE space.space_id = $1
+          AND space.status = 'active'
+          AND space.is_discoverable = true`,
+      [spaceId],
+    );
+    const pushNotificationStatus = await this.pushNotifications.notifyMembershipApprovers(
+      approverDevices.rows.map((device) => device.installation_id),
+      spaceId,
+    );
+    return { status: 'pending', pushNotificationStatus };
+  }
+
+  async getPendingSocietySpaceRequest(
+    sessionToken: string | undefined,
+  ): Promise<{ space: Record<string, unknown> | null }> {
+    if (!sessionToken?.trim()) throw new UnauthorizedException('A valid session is required.');
+    const result = await this.database.query(
+      `SELECT space.space_id, space.display_name, space.public_description
+         FROM funeral_spaces.auth_session session
+         JOIN funeral_spaces.app_user account ON account.user_id = session.user_id
+         JOIN funeral_spaces.registration_submission registration
+           ON registration.user_id = account.user_id
+         JOIN funeral_spaces.space space
+           ON space.space_id = registration.requested_space_id
+         JOIN funeral_spaces.space_type type USING (space_type_id)
+         JOIN funeral_spaces.society society USING (society_id)
+        WHERE session.refresh_token_hash = $1
+          AND session.revoked_at IS NULL AND session.expires_at > now()
+          AND account.status = 'active'
+          AND registration.status = 'verified'
+          AND registration.requested_space_id IS NOT NULL
+          AND space.status = 'active' AND space.is_discoverable = true
+          AND type.code = 'society' AND society.status = 'active'
+          AND NOT EXISTS (
+            SELECT 1
+              FROM funeral_spaces.society_membership_request request
+             WHERE request.user_id = account.user_id
+               AND request.society_id = society.society_id
+               AND request.status = 'pending'
+          )
+          AND NOT EXISTS (
+            SELECT 1
+              FROM funeral_spaces.space_membership membership
+             WHERE membership.user_id = account.user_id
+               AND membership.space_id = space.space_id
+               AND membership.status = 'active'
+          )
+        ORDER BY registration.completed_at DESC
+        LIMIT 1`,
+      [hashSessionToken(sessionToken)],
+    );
+    return { space: result.rows[0] ?? null };
+  }
+
+  async registerPushDevice(
+    sessionToken: string | undefined,
+    input: RegisterPushDeviceDto,
+  ): Promise<{ status: string }> {
+    if (!sessionToken?.trim()) throw new UnauthorizedException('A valid session is required.');
+    const installationId = input.installationId.trim();
+    if (!installationId) {
+      throw new BadRequestException('A valid Firebase installation ID is required.');
+    }
+
+    const result = await this.database.query(
+      `INSERT INTO funeral_spaces.push_device
+         (user_id, firebase_installation_id, platform)
+       SELECT account.user_id, $2, $3
+         FROM funeral_spaces.auth_session session
+         JOIN funeral_spaces.app_user account ON account.user_id = session.user_id
+        WHERE session.refresh_token_hash = $1
+          AND session.revoked_at IS NULL AND session.expires_at > now()
+          AND account.status = 'active'
+       ON CONFLICT (firebase_installation_id) DO UPDATE
+         SET user_id = EXCLUDED.user_id,
+             platform = EXCLUDED.platform,
+             updated_at = now(),
+             last_seen_at = now()
+       RETURNING push_device_id`,
+      [hashSessionToken(sessionToken), installationId, input.platform],
+    );
+    if (result.rowCount !== 1) throw new UnauthorizedException('A valid session is required.');
+    return { status: 'registered' };
+  }
+
+  async unregisterPushDevice(
+    sessionToken: string | undefined,
+    rawInstallationId: string,
+  ): Promise<{ status: string }> {
+    if (!sessionToken?.trim()) throw new UnauthorizedException('A valid session is required.');
+    const installationId = rawInstallationId.trim();
+    if (!installationId) {
+      throw new BadRequestException('A valid Firebase installation ID is required.');
+    }
+    const session = await this.database.query<{ user_id: string }>(
+      `SELECT account.user_id
+         FROM funeral_spaces.auth_session session
+         JOIN funeral_spaces.app_user account ON account.user_id = session.user_id
+        WHERE session.refresh_token_hash = $1
+          AND session.revoked_at IS NULL AND session.expires_at > now()
+          AND account.status = 'active'`,
+      [hashSessionToken(sessionToken)],
+    );
+    if (session.rowCount !== 1) throw new UnauthorizedException('A valid session is required.');
+    await this.database.query(
+      `DELETE FROM funeral_spaces.push_device
+        WHERE user_id = $1 AND firebase_installation_id = $2`,
+      [session.rows[0].user_id, installationId],
+    );
+    return { status: 'removed' };
   }
 
   async previewPlatformAdminMemberLink(
@@ -1768,7 +2150,8 @@ export class RegistrationService {
          JOIN funeral_spaces.platform_admin admin
            ON admin.user_id = account.user_id AND admin.is_active
         WHERE session.refresh_token_hash = $1 AND session.revoked_at IS NULL
-          AND session.expires_at > now() AND account.status = 'active'`;
+          AND session.expires_at > now() AND account.status = 'active'
+        ${client ? 'FOR SHARE OF session, account, admin' : ''}`;
     const values = [hashSessionToken(sessionToken)];
     const result = client
       ? await client.query<{ user_id: string }>(sql, values)
@@ -1776,6 +2159,13 @@ export class RegistrationService {
     const admin = result.rows[0];
     if (!admin) throw new ForbiddenException('An active platform-admin role is required.');
     return admin;
+  }
+
+  requirePlatformAdmin(
+    sessionToken: string | undefined,
+    client?: PoolClient,
+  ): Promise<{ user_id: string }> {
+    return this.findPlatformAdmin(sessionToken, client);
   }
 
   private async findPlatformAdminLinkTarget(
@@ -1939,6 +2329,13 @@ export class RegistrationService {
     return access;
   }
 
+  getSocietyAccessForPayments(
+    spaceId: string,
+    sessionToken: string | undefined,
+  ): Promise<SocietyAccessRow> {
+    return this.findSocietyAccess(spaceId, sessionToken);
+  }
+
   private async findOfficeApprover(
     client: PoolClient,
     spaceId: string,
@@ -1987,7 +2384,7 @@ export class RegistrationService {
   private requireDevelopmentOtpSink(): void {
     if (process.env.NODE_ENV === 'production' || process.env.DEV_RETURN_OTP !== 'true') {
       throw new ServiceUnavailableException(
-        'OTP delivery is not configured. Registration is disabled until an email/SMS delivery provider is connected.',
+        'OTP delivery is not configured. OTP-based account actions are disabled until an email/SMS delivery provider is connected.',
       );
     }
   }

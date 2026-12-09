@@ -101,6 +101,7 @@ Do not make artificial intelligence the centre of the first release. The most va
 Competitor features and pricing change. Treat this table as an initial research snapshot, not an exhaustive or independently audited comparison. Verify each vendor’s current functionality, customer base, pricing and service availability before making investment decisions. 8. Recommended MVP and rollout roadmap
 Phase 1 — Society Space foundation
 Society setup and configurable rules.
+Account registration, password sign-in, and secure password reset.
 Member and covered-lives register.
 Contribution schedules, manual capture, receipts and arrears.
 Bank statement import and reconciliation.
