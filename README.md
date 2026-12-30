@@ -62,6 +62,8 @@ By bringing the various participants in the funeral services ecosystem onto one 
 
 The NestJS development API and setup steps are documented in [backend/README.md](backend/README.md). It connects the Flutter app to local PostgreSQL; the development OTP is a test code only and does not send email or SMS.
 
+To start the local API if needed and launch the iOS app together, run `./run_spaces_app.sh` from the repository root. It reuses an already healthy API; press Ctrl+C to stop the app and any API process it started. Set `FLUTTER_DEVICE_ID` to select a simulator.
+
 ## Run the Flutter web app
 
 In VS Code, choose **EverBond Web (port 5322)** from Run and Debug. The port stays fixed at `5322` across launches and refreshes. From a terminal, run `flutter run -d chrome --web-port 5322` inside `mobile/`. The backend CORS origin must match `http://localhost:5322`.

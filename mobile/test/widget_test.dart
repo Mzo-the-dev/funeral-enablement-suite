@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/access_flow.dart';
+import 'package:mobile/error_dialog.dart';
 import 'package:mobile/main.dart';
+import 'package:mobile/payment_flow.dart';
 import 'package:mobile/registration_api.dart';
+import 'package:mobile/south_african_banks.dart';
 
 class _FakeRegistrationApi extends RegistrationApi {
   const _FakeRegistrationApi();
@@ -28,6 +32,7 @@ class _FakeRegistrationApi extends RegistrationApi {
   static bool funeralCaseCreateCalled = false;
   static bool funeralPayoutCompleteCalled = false;
   static bool paymentAccountUpdateCalled = false;
+  static bool paystackAvailable = false;
   static Map<String, Object?>? funeralCaseRegistration;
   static String preferredName = 'Amahle';
   static String? loginIdentity;
@@ -35,6 +40,21 @@ class _FakeRegistrationApi extends RegistrationApi {
   static bool platformAdminLinkCalled = false;
   static bool platformAdminSocietyCreated = false;
   static bool platformAdminSocietyActivated = false;
+  static bool platformAdminMemberNumberUpdated = false;
+  static bool platformAdminActivationFails = false;
+  static bool platformAdminSubscriptionPaid = false;
+  static bool platformAdminSubscriptionVerificationCalled = false;
+  static bool platformAdminCheckoutStarted = false;
+  static bool platformAdminDueDayConfirmed = false;
+  static bool platformAdminDueDayUpdated = false;
+  static bool platformAdminContactEmailUpdated = false;
+  static bool platformAdminSocietiesRequested = false;
+  static String? platformAdminUpdatedMemberNumber;
+  static String? platformAdminMemberNumberUpdateReason;
+  static String? platformAdminContactEmail;
+  static String? platformAdminContactEmailReason;
+  static String? platformAdminCheckoutInterval;
+  static int platformAdminDueDay = 25;
 
   @override
   Future<Map<String, dynamic>> login({
@@ -164,6 +184,45 @@ class _FakeRegistrationApi extends RegistrationApi {
   ];
 
   @override
+  Future<List<Map<String, dynamic>>> listPlatformAdminSocieties(
+    String sessionToken,
+  ) async {
+    platformAdminSocietiesRequested = true;
+    return [
+      {
+        'society_id': 'active-id',
+        'society_name': 'Active Society',
+        'society_code': 'ACTIVE-SOCIETY',
+        'management_status': 'Active',
+      },
+      {
+        'society_id': 'pending-id',
+        'society_name': 'Pending Society',
+        'society_code': 'PENDING-SOCIETY',
+        'management_status': 'Pending Activation',
+      },
+      {
+        'society_id': 'closed-id',
+        'society_name': 'Closed Society',
+        'society_code': 'CLOSED-SOCIETY',
+        'management_status': 'Out of force',
+      },
+      {
+        'society_id': 'unpaid-id',
+        'society_name': 'Unpaid Society',
+        'society_code': 'UNPAID-SOCIETY',
+        'management_status': 'UnPaid',
+      },
+      {
+        'society_id': 'lapsed-id',
+        'society_name': 'Lapsed Society',
+        'society_code': 'LAPSED-SOCIETY',
+        'management_status': 'Lapsed',
+      },
+    ];
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> listPlatformAdminOnboardingSocieties(
     String sessionToken,
   ) async => _FakeRegistrationApi.platformAdminSocietyActivated
@@ -173,14 +232,61 @@ class _FakeRegistrationApi extends RegistrationApi {
             'society_id': 'onboarding-society-id',
             'society_name': 'New Society',
             'society_code': 'NEW-SOCIETY',
+            'contact_email': platformAdminContactEmailUpdated
+                ? platformAdminContactEmail
+                : null,
             'space_name': 'New Society Space',
             'has_receiving_account': true,
+            'has_fee_schedule': true,
+            'has_current_fee_schedule': false,
+            'fees_effective_from': '2026-12-25',
+            'contribution_due_day': platformAdminDueDay,
+            'contribution_due_day_confirmed': platformAdminDueDayConfirmed,
+            'subscription_interval': platformAdminCheckoutStarted
+                ? platformAdminCheckoutInterval
+                : null,
+            'subscription_status': platformAdminSubscriptionPaid
+                ? 'active'
+                : platformAdminCheckoutStarted
+                ? 'pending_payment'
+                : null,
+            'has_paid_subscription': platformAdminSubscriptionPaid,
+            'subscription_initial_payment_at': platformAdminSubscriptionPaid
+                ? '2026-12-09T12:00:00Z'
+                : null,
+            'subscription_next_payment_date': null,
+            'subscription_will_not_renew': false,
+            'has_open_subscription_checkout':
+                platformAdminCheckoutStarted && !platformAdminSubscriptionPaid,
             'office_assignments': [
               {'role_code': 'chairperson'},
               {'role_code': 'treasurer'},
             ],
+            'initial_officers': [
+              {
+                'member_id': 'onboarding-chair-id',
+                'member_number': platformAdminMemberNumberUpdated
+                    ? 'OFF-100'
+                    : null,
+                'given_name': 'Casey',
+                'surname': 'Chair',
+                'role_names': ['Chairperson'],
+              },
+              {
+                'member_id': 'onboarding-treasurer-id',
+                'member_number': 'OFF-200',
+                'given_name': 'Terry',
+                'surname': 'Treasurer',
+                'role_names': ['Treasurer'],
+              },
+            ],
           },
         ];
+
+  @override
+  Future<List<Map<String, dynamic>>> listPlatformAdminPastDueSubscriptions(
+    String sessionToken,
+  ) async => [];
 
   @override
   Future<Map<String, dynamic>> createPlatformAdminSociety({
@@ -192,13 +298,100 @@ class _FakeRegistrationApi extends RegistrationApi {
   }
 
   @override
+  Future<Map<String, dynamic>> updatePlatformAdminOnboardingMemberNumber({
+    required String sessionToken,
+    required String societyId,
+    required String memberId,
+    required String memberNumber,
+    required String reason,
+  }) async {
+    platformAdminMemberNumberUpdated = true;
+    platformAdminUpdatedMemberNumber = memberNumber;
+    platformAdminMemberNumberUpdateReason = reason;
+    return {
+      'society_id': societyId,
+      'member_id': memberId,
+      'member_number': memberNumber,
+      'updated': true,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> updatePlatformAdminSocietyContactEmail({
+    required String sessionToken,
+    required String societyId,
+    required String contactEmail,
+    required String reason,
+  }) async {
+    _FakeRegistrationApi.platformAdminContactEmailUpdated = true;
+    _FakeRegistrationApi.platformAdminContactEmail = contactEmail;
+    _FakeRegistrationApi.platformAdminContactEmailReason = reason;
+    return {
+      'society_id': societyId,
+      'contact_email': contactEmail,
+      'updated': true,
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> activatePlatformAdminSociety({
     required String sessionToken,
     required String societyId,
     required String reason,
   }) async {
+    if (platformAdminActivationFails) {
+      throw const RegistrationApiException(
+        'A confirmed first application-subscription payment is required before activation.',
+      );
+    }
     platformAdminSocietyActivated = true;
     return {'society_id': societyId, 'status': 'active'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> startPlatformAdminSocietySubscriptionCheckout({
+    required String sessionToken,
+    required String societyId,
+    required String billingInterval,
+  }) async {
+    platformAdminCheckoutStarted = true;
+    platformAdminCheckoutInterval = billingInterval;
+    return {
+      'society_id': societyId,
+      'billing_interval': billingInterval,
+      'amount_minor': billingInterval == 'monthly' ? 39900 : 478800,
+      'currency_code': 'ZAR',
+      'reference': 'FS-TEST',
+      'authorization_url': 'https://checkout.paystack.com/test-link',
+      'status': 'pending',
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> verifyPlatformAdminSocietySubscription({
+    required String sessionToken,
+    required String societyId,
+  }) async {
+    platformAdminSubscriptionVerificationCalled = true;
+    return {'status': 'pending'};
+  }
+
+  @override
+  Future<Map<String, dynamic>> updatePlatformAdminSocietyContributionDueDay({
+    required String sessionToken,
+    required String societyId,
+    required int memberContributionDueDay,
+    required String reason,
+  }) async {
+    platformAdminDueDayUpdated = true;
+    platformAdminDueDay = memberContributionDueDay;
+    platformAdminDueDayConfirmed = true;
+    return {
+      'society_id': societyId,
+      'member_contribution_due_day': memberContributionDueDay,
+      'confirmed': true,
+      'updated': true,
+    };
   }
 
   @override
@@ -487,7 +680,7 @@ class _DashboardApi extends _ActiveMembershipApi {
     },
     'can_manage_payment_account': false,
     'can_review_payment_proofs': false,
-    'stitch_available': false,
+    'paystack_available': _FakeRegistrationApi.paystackAvailable,
   };
 
   @override
@@ -527,6 +720,13 @@ class _DashboardApi extends _ActiveMembershipApi {
 
   @override
   Future<Map<String, dynamic>> getSocietyPaymentStatus({
+    required String spaceId,
+    required String paymentAttemptId,
+    required String sessionToken,
+  }) async => {'status': 'pending'};
+
+  @override
+  Future<Map<String, dynamic>> verifySocietyPayment({
     required String spaceId,
     required String paymentAttemptId,
     required String sessionToken,
@@ -710,6 +910,74 @@ void main() {
     expect(societyGreetingFor(DateTime(2026, 11, 2, 18)), 'Good evening');
   });
 
+  testWidgets('app errors are displayed in a dismissible dialog', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () =>
+                  showAppErrorDialog(context, 'Payment setup failed.'),
+              child: const Text('Show error'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Show error'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Something went wrong'), findsOneWidget);
+    expect(find.text('Payment setup failed.'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.text('Something went wrong'), findsNothing);
+  });
+
+  testWidgets(
+    'receiving account editor uses the shared South African bank list',
+    (tester) async {
+      useTallTestViewport(tester);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: SocietyPaymentAccountSettingsScreen(
+            api: _DashboardApi(),
+            spaceId: 'test-space',
+            sessionToken: 'test-session-token',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Society Receiving Account'), findsOneWidget);
+      expect(
+        find.textContaining('These details are shown to Society members'),
+        findsOneWidget,
+      );
+      final bankField = tester.widget<DropdownButtonFormField<String>>(
+        find.byKey(const Key('society-bank-name')),
+      );
+      expect(bankField.initialValue, 'Capitec Bank');
+      final bankDropdown = tester.widget<DropdownButton<String>>(
+        find.descendant(
+          of: find.byKey(const Key('society-bank-name')),
+          matching: find.byType(DropdownButton<String>),
+        ),
+      );
+      expect(
+        bankDropdown.items!.map((item) => (item.child as Text).data),
+        southAfricanBanks,
+      );
+      expect(
+        bankDropdown.items!.take(5).map((item) => (item.child as Text).data),
+        ['Standard Bank', 'FNB (FirstRand)', 'Absa', 'Nedbank', 'Capitec Bank'],
+      );
+    },
+  );
+
   testWidgets('platform admin can review and confirm a scoped account link', (
     tester,
   ) async {
@@ -757,15 +1025,113 @@ void main() {
     expect(find.text('Account link repaired'), findsOneWidget);
   });
 
+  testWidgets(
+    'platform admin can open Space Management and list Society status',
+    (tester) async {
+      _FakeRegistrationApi.isPlatformAdmin = true;
+      _FakeRegistrationApi.platformAdminSocietiesRequested = false;
+      addTearDown(() {
+        _FakeRegistrationApi.isPlatformAdmin = false;
+        _FakeRegistrationApi.platformAdminSocietiesRequested = false;
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: SpacesLandingScreen(
+            api: _FakeRegistrationApi(),
+            sessionToken: 'test-session-token',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final spaces = find.byKey(const Key('spaces-tab-content'));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('platform-admin-space-management')),
+        120,
+        scrollable: find.descendant(
+          of: spaces,
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.tap(
+        find.byKey(const Key('platform-admin-space-management')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Space Management'), findsOneWidget);
+      expect(find.text('Society'), findsOneWidget);
+      expect(find.text('Parlor'), findsOneWidget);
+      expect(find.text('Suppliers'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('space-management-society')));
+      await tester.pumpAndSettle();
+
+      expect(_FakeRegistrationApi.platformAdminSocietiesRequested, isTrue);
+      expect(find.text('Active'), findsOneWidget);
+      expect(find.text('Pending Activation'), findsOneWidget);
+      expect(find.text('Out of force'), findsOneWidget);
+      expect(find.text('UnPaid'), findsOneWidget);
+      await tester.dragUntilVisible(
+        find.text('Lapsed'),
+        find.byType(ListView),
+        const Offset(0, -250),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Lapsed'), findsOneWidget);
+    },
+  );
+
   testWidgets('platform admin can open the Society onboarding workflow', (
     tester,
   ) async {
+    const urlLauncherChannel = MethodChannel('plugins.flutter.io/url_launcher');
+    String? launchedCheckoutUrl;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(urlLauncherChannel, (call) async {
+          if (call.method == 'launch' || call.method == 'launchUrl') {
+            launchedCheckoutUrl =
+                (call.arguments as Map<Object?, Object?>)['url'] as String?;
+          }
+          return true;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(urlLauncherChannel, null),
+    );
     _FakeRegistrationApi.isPlatformAdmin = true;
     _FakeRegistrationApi.platformAdminSocietyActivated = false;
     _FakeRegistrationApi.platformAdminSocietyCreated = false;
+    _FakeRegistrationApi.platformAdminMemberNumberUpdated = false;
+    _FakeRegistrationApi.platformAdminActivationFails = false;
+    _FakeRegistrationApi.platformAdminSubscriptionPaid = false;
+    _FakeRegistrationApi.platformAdminSubscriptionVerificationCalled = false;
+    _FakeRegistrationApi.platformAdminCheckoutStarted = false;
+    _FakeRegistrationApi.platformAdminDueDayConfirmed = false;
+    _FakeRegistrationApi.platformAdminDueDayUpdated = false;
+    _FakeRegistrationApi.platformAdminContactEmailUpdated = false;
+    _FakeRegistrationApi.platformAdminUpdatedMemberNumber = null;
+    _FakeRegistrationApi.platformAdminMemberNumberUpdateReason = null;
+    _FakeRegistrationApi.platformAdminContactEmail = null;
+    _FakeRegistrationApi.platformAdminContactEmailReason = null;
+    _FakeRegistrationApi.platformAdminCheckoutInterval = null;
+    _FakeRegistrationApi.platformAdminDueDay = 25;
     addTearDown(() {
       _FakeRegistrationApi.isPlatformAdmin = false;
       _FakeRegistrationApi.platformAdminSocietyActivated = false;
+      _FakeRegistrationApi.platformAdminMemberNumberUpdated = false;
+      _FakeRegistrationApi.platformAdminActivationFails = false;
+      _FakeRegistrationApi.platformAdminSubscriptionPaid = false;
+      _FakeRegistrationApi.platformAdminSubscriptionVerificationCalled = false;
+      _FakeRegistrationApi.platformAdminCheckoutStarted = false;
+      _FakeRegistrationApi.platformAdminDueDayConfirmed = false;
+      _FakeRegistrationApi.platformAdminDueDayUpdated = false;
+      _FakeRegistrationApi.platformAdminContactEmailUpdated = false;
+      _FakeRegistrationApi.platformAdminUpdatedMemberNumber = null;
+      _FakeRegistrationApi.platformAdminMemberNumberUpdateReason = null;
+      _FakeRegistrationApi.platformAdminContactEmail = null;
+      _FakeRegistrationApi.platformAdminContactEmailReason = null;
+      _FakeRegistrationApi.platformAdminCheckoutInterval = null;
+      _FakeRegistrationApi.platformAdminDueDay = 25;
     });
     await tester.pumpWidget(
       const MaterialApp(
@@ -792,12 +1158,76 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Society onboarding'), findsOneWidget);
-    expect(find.byKey(const Key('onboard-society-code')), findsOneWidget);
+    expect(find.byKey(const Key('onboard-society-code')), findsNothing);
+    expect(
+      find.text(
+        'The app assigns each Society a unique internal code automatically.',
+      ),
+      findsOneWidget,
+    );
     expect(
       find.byKey(const Key('onboard-registration-number')),
       findsOneWidget,
     );
-    expect(find.byKey(const Key('onboard-bank-name')), findsOneWidget);
+    final contactEmailField = tester.widget<TextFormField>(
+      find.byKey(const Key('onboard-contact-email')),
+    );
+    expect(
+      contactEmailField.validator?.call(null),
+      'Enter the Society representative email address.',
+    );
+    final dueDayField = tester.widget<DropdownButtonFormField<int>>(
+      find.byKey(const Key('onboard-contribution-due-day')),
+    );
+    expect(dueDayField.validator?.call(null), 'Choose the agreed due day.');
+    final initialMemberNumber = tester.widget<TextFormField>(
+      find.byKey(const Key('officer-member-number-0')),
+    );
+    expect(initialMemberNumber.validator?.call(null), isNull);
+    final bankField = tester.widget<DropdownButtonFormField<String>>(
+      find.byKey(const Key('onboard-bank-name')),
+    );
+    final bankDropdown = tester.widget<DropdownButton<String>>(
+      find.descendant(
+        of: find.byKey(const Key('onboard-bank-name')),
+        matching: find.byType(DropdownButton<String>),
+      ),
+    );
+    final bankNames = bankDropdown.items!
+        .map((item) => (item.child as Text).data)
+        .toList();
+    expect(bankNames, [
+      'Standard Bank',
+      'FNB (FirstRand)',
+      'Absa',
+      'Nedbank',
+      'Capitec Bank',
+      'Access Bank (South Africa)',
+      'African Bank',
+      'Albaraka Bank',
+      'Bank of China (Johannesburg Branch)',
+      'Bank of Communications (Johannesburg Branch)',
+      'Bank of Taiwan (South Africa Branch)',
+      'Bank Zero Mutual Bank',
+      'Bidvest Bank',
+      'China Construction Bank (Johannesburg Branch)',
+      'Citibank N.A. (South Africa Branch)',
+      'Deutsche Bank AG (Johannesburg Branch)',
+      'Discovery Bank',
+      'eNL Mutual Bank',
+      'Finbond Mutual Bank',
+      'GBS Mutual Bank',
+      'Goldman Sachs International Bank (Johannesburg Branch)',
+      'GoTyme Bank (formerly TymeBank)',
+      'HBZ Bank',
+      'HSBC Bank plc (Johannesburg Branch)',
+      'Investec Bank',
+      'JPMorgan Chase Bank N.A. (Johannesburg Branch)',
+      'OM Bank (Old Mutual)',
+      'Standard Chartered Bank (Johannesburg Branch)',
+      'State Bank of India (South Africa Branch)',
+    ]);
+    expect(bankField.validator?.call(null), 'Select a bank.');
     expect(find.byKey(const Key('officer-role-0-chairperson')), findsOneWidget);
     expect(find.byKey(const Key('officer-role-0-treasurer')), findsOneWidget);
     expect(
@@ -816,6 +1246,140 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(activateButton);
     await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(activateButton).onPressed, isNull);
+    final dueDayButton = find.byKey(
+      const Key('set-contribution-due-day-onboarding-society-id'),
+    );
+    final contactEmailButton = find.byKey(
+      const Key('set-onboarding-contact-email-onboarding-society-id'),
+    );
+    await tester.ensureVisible(contactEmailButton);
+    await tester.pumpAndSettle();
+    await tester.tap(contactEmailButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('onboarding-contact-email-input')),
+      'billing@example.test',
+    );
+    await tester.enterText(
+      find.byKey(const Key('onboarding-contact-email-reason')),
+      'Confirmed the billing contact with the Society',
+    );
+    await tester.tap(find.byKey(const Key('save-onboarding-contact-email')));
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.platformAdminContactEmailUpdated, isTrue);
+    expect(
+      _FakeRegistrationApi.platformAdminContactEmail,
+      'billing@example.test',
+    );
+    expect(
+      _FakeRegistrationApi.platformAdminContactEmailReason,
+      'Confirmed the billing contact with the Society',
+    );
+
+    await tester.ensureVisible(dueDayButton);
+    await tester.pumpAndSettle();
+    await tester.tap(dueDayButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('contribution-due-day-reason')),
+      'Confirmed the monthly deadline with the Society',
+    );
+    await tester.tap(find.byKey(const Key('save-contribution-due-day')));
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.platformAdminDueDayUpdated, isTrue);
+    expect(_FakeRegistrationApi.platformAdminDueDayConfirmed, isTrue);
+
+    final assignNumberButton = find.byKey(
+      const Key('set-onboarding-member-number-onboarding-chair-id'),
+    );
+    await tester.ensureVisible(assignNumberButton);
+    await tester.pumpAndSettle();
+    await tester.tap(assignNumberButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('onboarding-member-number-input')),
+      'OFF-100',
+    );
+    await tester.enterText(
+      find.byKey(const Key('onboarding-member-number-reason')),
+      'Confirmed from the Society register',
+    );
+    await tester.tap(find.byKey(const Key('save-onboarding-member-number')));
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.platformAdminMemberNumberUpdated, isTrue);
+    expect(_FakeRegistrationApi.platformAdminUpdatedMemberNumber, 'OFF-100');
+    expect(
+      _FakeRegistrationApi.platformAdminMemberNumberUpdateReason,
+      'Confirmed from the Society register',
+    );
+    await tester.ensureVisible(activateButton);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(activateButton).onPressed, isNull);
+
+    final subscriptionPlan = find.byKey(
+      const Key('subscription-plan-onboarding-society-id'),
+    );
+    await tester.ensureVisible(subscriptionPlan);
+    await tester.pumpAndSettle();
+    await tester.tap(subscriptionPlan);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('R399 per month').last);
+    await tester.pumpAndSettle();
+    final subscribeButton = find.byKey(
+      const Key('subscription-subscribe-onboarding-society-id'),
+    );
+    await tester.ensureVisible(subscribeButton);
+    await tester.pumpAndSettle();
+    await tester.tap(subscribeButton);
+    await tester.pumpAndSettle();
+    expect(_FakeRegistrationApi.platformAdminCheckoutStarted, isTrue);
+    expect(_FakeRegistrationApi.platformAdminCheckoutInterval, 'monthly');
+    expect(launchedCheckoutUrl, 'https://checkout.paystack.com/test-link');
+    expect(find.text('Subscription payment link ready'), findsNothing);
+    expect(tester.widget<FilledButton>(activateButton).onPressed, isNull);
+
+    final refreshSubscription = find.byKey(
+      const Key('refresh-subscription-onboarding-society-id'),
+    );
+    await tester.ensureVisible(refreshSubscription);
+    await tester.pumpAndSettle();
+    await tester.tap(refreshSubscription);
+    await tester.pumpAndSettle();
+    expect(
+      _FakeRegistrationApi.platformAdminSubscriptionVerificationCalled,
+      isTrue,
+    );
+    expect(tester.widget<FilledButton>(activateButton).onPressed, isNull);
+    _FakeRegistrationApi.platformAdminSubscriptionPaid = true;
+    await tester.tap(refreshSubscription);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(activateButton);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(activateButton).onPressed, isNotNull);
+    _FakeRegistrationApi.platformAdminActivationFails = true;
+    await tester.tap(activateButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('society-activation-reason')),
+      'Attempted activation before current fees were effective',
+    );
+    await tester.tap(find.byKey(const Key('confirm-society-activation')));
+    await tester.pumpAndSettle();
+    expect(find.text('Activation failed'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'A confirmed first application-subscription payment is required',
+      ),
+      findsOneWidget,
+    );
+    expect(_FakeRegistrationApi.platformAdminSocietyActivated, isFalse);
+    await tester.tap(
+      find.byKey(const Key('dismiss-society-activation-result')),
+    );
+    await tester.pumpAndSettle();
+
+    _FakeRegistrationApi.platformAdminActivationFails = false;
     await tester.tap(activateButton);
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -824,7 +1388,12 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('confirm-society-activation')));
     await tester.pumpAndSettle();
+    expect(find.text('Society activated successfully'), findsOneWidget);
     expect(_FakeRegistrationApi.platformAdminSocietyActivated, isTrue);
+    await tester.tap(
+      find.byKey(const Key('dismiss-society-activation-result')),
+    );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('No Societies are awaiting activation.'),
       120,
@@ -850,6 +1419,10 @@ void main() {
     expect(find.byKey(const Key('platform-admin-tools')), findsNothing);
     expect(
       find.byKey(const Key('platform-admin-society-onboarding')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const Key('platform-admin-space-management')),
       findsNothing,
     );
   });
@@ -1230,7 +1803,7 @@ void main() {
     expect(find.text('R250.00'), findsWidgets);
     expect(
       tester
-          .widget<FilledButton>(find.byKey(const Key('stitch-pay-button')))
+          .widget<FilledButton>(find.byKey(const Key('paystack-pay-button')))
           .onPressed,
       isNull,
     );
@@ -1531,6 +2104,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(_FakeRegistrationApi.funeralPayoutCompleteCalled, isTrue);
     expect(find.text('Completed'), findsOneWidget);
+  });
+
+  testWidgets('Pay button is enabled when Paystack is configured', (
+    tester,
+  ) async {
+    _FakeRegistrationApi.paystackAvailable = true;
+    addTearDown(() => _FakeRegistrationApi.paystackAvailable = false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PaySocietyAccountScreen(
+          api: _DashboardApi(),
+          spaceId: 'space-1',
+          sessionToken: 'session-token',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.byKey(const Key('paystack-pay-button')),
+      find.byType(ListView),
+      const Offset(0, -250),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('paystack-pay-button')))
+          .onPressed,
+      isNotNull,
+    );
   });
 
   testWidgets('registration contains the requested account fields', (

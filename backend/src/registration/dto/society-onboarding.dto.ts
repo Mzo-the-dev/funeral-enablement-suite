@@ -6,6 +6,8 @@ import {
   IsBoolean,
   IsDateString,
   IsEmail,
+  IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -60,10 +62,9 @@ class SocietyRegisteredDetailsDto {
   @MaxLength(160)
   contactPersonName?: string;
 
-  @IsOptional()
   @IsEmail()
   @MaxLength(254)
-  contactEmail?: string;
+  contactEmail!: string;
 
   @IsOptional()
   @IsString()
@@ -106,10 +107,10 @@ class SocietyReceivingAccountDto {
 }
 
 class SocietyOfficeHolderDto {
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(80)
-  memberNumber!: string;
+  memberNumber?: string | null;
 
   @IsString()
   @MinLength(1)
@@ -133,12 +134,6 @@ class SocietyOfficeHolderDto {
 }
 
 export class SocietyOnboardingDto {
-  @IsString()
-  @MinLength(3)
-  @MaxLength(80)
-  @Matches(/^[A-Za-z0-9-]+$/)
-  societyCode!: string;
-
   @IsString()
   @MinLength(1)
   @MaxLength(160)
@@ -175,6 +170,11 @@ export class SocietyOnboardingDto {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   feesEffectiveFrom!: string;
 
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  memberContributionDueDay!: number;
+
   @ValidateNested()
   @Type(() => SocietyReceivingAccountDto)
   receivingAccount!: SocietyReceivingAccountDto;
@@ -191,9 +191,49 @@ export class SocietyOnboardingDto {
   reason!: string;
 }
 
+export class UpdateSocietyOnboardingMemberNumberDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  memberNumber!: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class UpdateSocietyOnboardingContactEmailDto {
+  @IsEmail()
+  @MaxLength(254)
+  contactEmail!: string;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class UpdateSocietyContributionDueDayDto {
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  memberContributionDueDay!: number;
+
+  @IsString()
+  @MinLength(10)
+  @MaxLength(500)
+  reason!: string;
+}
+
 export class ActivateSocietyOnboardingDto {
   @IsString()
   @MinLength(10)
   @MaxLength(500)
   reason!: string;
+}
+
+export class StartSocietySubscriptionCheckoutDto {
+  @IsIn(['monthly', 'annually'])
+  billingInterval!: 'monthly' | 'annually';
 }

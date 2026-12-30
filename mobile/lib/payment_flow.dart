@@ -7,7 +7,9 @@ import 'package:mime/mime.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_colors.dart';
+import 'error_dialog.dart';
 import 'registration_api.dart';
+import 'south_african_banks.dart';
 
 class PaymentMethodSelectionScreen extends StatelessWidget {
   const PaymentMethodSelectionScreen({
@@ -231,7 +233,7 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
       mode: LaunchMode.externalApplication,
     );
     if (!opened && mounted) {
-      _showMessage('Could not open the Stitch payment page on this device.');
+      _showMessage('Could not open the Paystack payment page on this device.');
     }
   }
 
@@ -240,7 +242,7 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
     if (paymentId == null) return;
     setState(() => _isCheckingStatus = true);
     try {
-      final response = await widget.api.getSocietyPaymentStatus(
+      final response = await widget.api.verifySocietyPayment(
         spaceId: widget.spaceId,
         paymentAttemptId: paymentId,
         sessionToken: widget.sessionToken,
@@ -256,16 +258,14 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppErrorDialog(context, message);
   }
 
   @override
   Widget build(BuildContext context) {
     final monthlyAmount = _details['monthly_contribution'];
     final amountRemaining = _contribution['amount_remaining'];
-    final providerReady = _details['stitch_available'] == true;
+    final providerReady = _details['paystack_available'] == true;
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -373,7 +373,7 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.refresh),
-                    label: const Text('Check payment status'),
+                    label: const Text('Refresh payment status'),
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
@@ -383,7 +383,7 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
                   ),
                 ] else
                   FilledButton(
-                    key: const Key('stitch-pay-button'),
+                    key: const Key('paystack-pay-button'),
                     onPressed:
                         providerReady &&
                             _account.isNotEmpty &&
@@ -411,7 +411,7 @@ class _PaySocietyAccountScreenState extends State<PaySocietyAccountScreen> {
                   const Padding(
                     padding: EdgeInsets.only(top: 8),
                     child: Text(
-                      'Online payments are awaiting Stitch merchant and test setup. You can still transfer to the account above and submit proof for review.',
+                      'Online Paystack payments are not enabled for this Society yet. You can still transfer to the account above and submit proof for review.',
                       style: TextStyle(color: AppColors.muted, fontSize: 10),
                     ),
                   ),
@@ -578,9 +578,7 @@ class _UploadPaymentProofScreenState extends State<UploadPaymentProofScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppErrorDialog(context, message);
   }
 
   @override
@@ -739,10 +737,10 @@ class SocietyPaymentAccountSettingsScreen extends StatefulWidget {
 class _SocietyPaymentAccountSettingsScreenState
     extends State<SocietyPaymentAccountSettingsScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _bankName = TextEditingController();
   final _accountName = TextEditingController();
   final _accountNumber = TextEditingController();
   final _branchCode = TextEditingController();
+  String? _selectedBank;
   bool _isLoading = true;
   bool _isSaving = false;
   String? _error;
@@ -755,7 +753,6 @@ class _SocietyPaymentAccountSettingsScreenState
 
   @override
   void dispose() {
-    _bankName.dispose();
     _accountName.dispose();
     _accountNumber.dispose();
     _branchCode.dispose();
@@ -774,7 +771,8 @@ class _SocietyPaymentAccountSettingsScreenState
       );
       final account = _asMap(details['bank_account']);
       if (!mounted) return;
-      _bankName.text = '${account['bank_name'] ?? ''}';
+      final bankName = account['bank_name'] as String?;
+      _selectedBank = bankName?.isNotEmpty == true ? bankName : null;
       _accountName.text = '${account['account_name'] ?? ''}';
       _accountNumber.text = '${account['account_number'] ?? ''}';
       _branchCode.text = '${account['branch_code'] ?? ''}';
@@ -793,7 +791,7 @@ class _SocietyPaymentAccountSettingsScreenState
         spaceId: widget.spaceId,
         sessionToken: widget.sessionToken,
         account: {
-          'bankName': _bankName.text.trim(),
+          'bankName': _selectedBank?.trim() ?? '',
           'accountName': _accountName.text.trim(),
           'accountNumber': _accountNumber.text.trim(),
           'branchCode': _branchCode.text.trim(),
@@ -808,9 +806,7 @@ class _SocietyPaymentAccountSettingsScreenState
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppErrorDialog(context, message);
   }
 
   @override
@@ -836,11 +832,33 @@ class _SocietyPaymentAccountSettingsScreenState
                     style: TextStyle(color: AppColors.muted, fontSize: 11),
                   ),
                   const SizedBox(height: 14),
-                  _accountField(
-                    key: const Key('society-bank-name'),
-                    controller: _bankName,
-                    label: 'Bank name',
-                    maxLength: 120,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: DropdownButtonFormField<String>(
+                      key: const Key('society-bank-name'),
+                      initialValue: _selectedBank,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Bank name',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: [
+                        ...southAfricanBanks.map(
+                          (bank) =>
+                              DropdownMenuItem(value: bank, child: Text(bank)),
+                        ),
+                        if (_selectedBank != null &&
+                            !southAfricanBanks.contains(_selectedBank))
+                          DropdownMenuItem(
+                            value: _selectedBank,
+                            child: Text('$_selectedBank (currently saved)'),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          setState(() => _selectedBank = value),
+                      validator: (value) =>
+                          value == null ? 'Select a bank.' : null,
+                    ),
                   ),
                   _accountField(
                     key: const Key('society-account-name'),
@@ -1142,10 +1160,7 @@ class _PaymentProofReviewDialogState extends State<_PaymentProofReviewDialog> {
       );
       if (mounted) Navigator.of(context).pop(true);
     } on RegistrationApiException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
-      }
+      if (mounted) showAppErrorDialog(context, error.message);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -1226,11 +1241,11 @@ class _PaymentStatusMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final message = switch (status) {
-      'received' => 'Payment confirmed by Stitch.',
-      'received_unapplied' => 'Stitch confirms receipt, but the contribution needs Society reconciliation.',
+      'received' => 'Payment confirmed by Paystack.',
+      'received_unapplied' => 'Paystack confirms receipt, but the contribution needs Society reconciliation.',
       'pending' ||
-      'initiating' => 'Payment is pending confirmation from Stitch.',
-      'unsettled' => 'Stitch has not confirmed receipt. Please contact the Society Treasurer.',
+      'initiating' => 'Payment is pending confirmation from Paystack.',
+      'unsettled' => 'Paystack has not confirmed receipt. Please contact the Society Treasurer.',
       'failed' => 'The payment request failed. You can try again.',
       'expired' => 'The payment request expired.',
       'cancelled' => 'The payment request was cancelled.',
