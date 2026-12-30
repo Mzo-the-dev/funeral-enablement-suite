@@ -7,9 +7,11 @@ import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
 import 'access_flow.dart';
+import 'error_dialog.dart';
 import 'password_reset_flow.dart';
 import 'payment_flow.dart';
 import 'platform_admin_society_onboarding.dart';
+import 'platform_admin_space_management.dart';
 import 'push_notification_client.dart';
 import 'registration_api.dart';
 
@@ -110,16 +112,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     } on RegistrationApiException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(
-              content: Text(error.message),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-      }
+      if (mounted) showAppErrorDialog(context, error.message);
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -391,7 +384,7 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
       api: widget.api,
       sessionToken: widget.sessionToken,
     );
-    if (message != null && mounted) _showAccountMessage(message);
+    if (message != null && mounted) _showAccountInfoMessage(message);
   }
 
   Future<void> _loadProfile() async {
@@ -418,6 +411,10 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
   }
 
   void _showAccountMessage(String message) {
+    showAppErrorDialog(context, message);
+  }
+
+  void _showAccountInfoMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -485,10 +482,9 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
       await widget.api.logout(widget.sessionToken);
     } on RegistrationApiException {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not confirm sign-out with the server.'),
-        ),
+      showAppErrorDialog(
+        context,
+        'Could not confirm sign-out with the server.',
       );
     }
     if (!mounted) return;
@@ -581,6 +577,23 @@ class _SpacesLandingScreenState extends State<SpacesLandingScreen> {
               ),
               icon: const Icon(Icons.admin_panel_settings_outlined, size: 18),
               label: const Text('Platform data repair'),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('platform-admin-space-management'),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PlatformAdminSpaceManagementScreen(
+                    api: widget.api,
+                    sessionToken: widget.sessionToken,
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.domain_outlined, size: 18),
+              label: const Text('Space Management'),
             ),
           ),
         ],
@@ -1110,9 +1123,7 @@ class _PlatformAdminRepairScreenState extends State<PlatformAdminRepairScreen> {
   }
 
   void _showAdminMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showAppErrorDialog(context, message);
   }
 
   @override
@@ -1569,7 +1580,11 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
     );
   }
 
-  void _showWorkspaceMessage(String message) {
+  void _showWorkspaceMessage(String message, {bool isError = true}) {
+    if (isError) {
+      showAppErrorDialog(context, message);
+      return;
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -2248,7 +2263,9 @@ class _SocietySpaceScreenState extends State<SocietySpaceScreen> {
       );
       if (!mounted) return;
       await _loadMemberView();
-      if (mounted) _showWorkspaceMessage('Covered life added.');
+      if (mounted) {
+        _showWorkspaceMessage('Covered life added.', isError: false);
+      }
     } on RegistrationApiException catch (error) {
       if (mounted) _showWorkspaceMessage(error.message);
     }
@@ -4163,10 +4180,7 @@ Future<bool> _requestSocietyAccess({
         .showSnackBar(SnackBar(content: Text(message)));
     return true;
   } on RegistrationApiException catch (error) {
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.message)));
-    }
+    if (context.mounted) showAppErrorDialog(context, error.message);
     return false;
   }
 }

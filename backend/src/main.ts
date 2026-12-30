@@ -21,7 +21,10 @@ async function bootstrap(): Promise<void> {
       _response: ServerResponse,
       body: Buffer,
     ) => {
-      if (request.url?.includes('/webhooks/stitch')) {
+      if (
+        request.url?.includes('/webhooks/stitch') ||
+        request.url?.includes('/webhooks/paystack')
+      ) {
         (request as RawBodyRequest<Request>).rawBody = Buffer.from(body);
       }
     },

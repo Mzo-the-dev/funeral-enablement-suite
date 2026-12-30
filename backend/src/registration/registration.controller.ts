@@ -3,12 +3,14 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   Param,
   ParseUUIDPipe,
   Post,
   RawBodyRequest,
   Req,
+  Query,
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Throttle } from '@nestjs/throttler';
@@ -40,8 +42,13 @@ import { UpdateSocietyPaymentAccountDto } from './dto/update-society-payment-acc
 import {
   ActivateSocietyOnboardingDto,
   SocietyOnboardingDto,
+  StartSocietySubscriptionCheckoutDto,
+  UpdateSocietyOnboardingContactEmailDto,
+  UpdateSocietyContributionDueDayDto,
+  UpdateSocietyOnboardingMemberNumberDto,
 } from './dto/society-onboarding.dto';
 import { SocietyOnboardingService } from './society-onboarding.service';
+import { SocietySubscriptionService } from './society-subscription.service';
 
 @Controller()
 export class RegistrationController {
@@ -50,6 +57,7 @@ export class RegistrationController {
     private readonly registrations: RegistrationService,
     private readonly societyPayments: SocietyPaymentsService,
     private readonly societyOnboarding: SocietyOnboardingService,
+    private readonly societySubscriptions: SocietySubscriptionService,
   ) {}
 
   @Get('health')
@@ -164,12 +172,28 @@ export class RegistrationController {
     return this.societyOnboarding.listOfficeRoles(sessionToken);
   }
 
+  @Get('platform-admin/societies')
+  platformAdminManagedSocieties(
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>[]> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.listManagedSocieties(sessionToken);
+  }
+
   @Get('platform-admin/societies/onboarding')
   platformAdminOnboardingSocieties(
     @Headers('authorization') authorization?: string,
   ): Promise<Record<string, unknown>[]> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.societyOnboarding.listOnboardingSocieties(sessionToken);
+  }
+
+  @Get('platform-admin/societies/subscriptions/past-due')
+  platformAdminPastDueSocietySubscriptions(
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>[]> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.listPastDueSubscriptions(sessionToken);
   }
 
   @Post('platform-admin/societies')
@@ -179,6 +203,52 @@ export class RegistrationController {
   ): Promise<Record<string, unknown>> {
     const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
     return this.societyOnboarding.createSociety(sessionToken, body);
+  }
+
+  @Post('platform-admin/societies/:societyId/contact-email')
+  platformAdminUpdateSocietyContactEmail(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Body() body: UpdateSocietyOnboardingContactEmailDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.updateContactEmail(
+      sessionToken,
+      societyId,
+      body,
+    );
+  }
+
+  @Post(
+    'platform-admin/societies/:societyId/members/:memberId/member-number',
+  )
+  platformAdminUpdateOnboardingMemberNumber(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Param('memberId', ParseUUIDPipe) memberId: string,
+    @Body() body: UpdateSocietyOnboardingMemberNumberDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.updateMemberNumber(
+      sessionToken,
+      societyId,
+      memberId,
+      body,
+    );
+  }
+
+  @Post('platform-admin/societies/:societyId/contribution-due-day')
+  platformAdminUpdateContributionDueDay(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Body() body: UpdateSocietyContributionDueDayDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societyOnboarding.updateContributionDueDay(
+      sessionToken,
+      societyId,
+      body,
+    );
   }
 
   @Post('platform-admin/societies/:societyId/activate')
@@ -192,6 +262,32 @@ export class RegistrationController {
       sessionToken,
       societyId,
       body,
+    );
+  }
+
+  @Post('platform-admin/societies/:societyId/subscription-checkout')
+  platformAdminStartSocietySubscriptionCheckout(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Body() body: StartSocietySubscriptionCheckoutDto,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societySubscriptions.startCheckout(
+      sessionToken,
+      societyId,
+      body.billingInterval,
+    );
+  }
+
+  @Post('platform-admin/societies/:societyId/subscription-verify')
+  platformAdminVerifySocietySubscription(
+    @Param('societyId', ParseUUIDPipe) societyId: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const sessionToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+    return this.societySubscriptions.verifyPendingCheckout(
+      sessionToken,
+      societyId,
     );
   }
 
@@ -517,5 +613,30 @@ export class RegistrationController {
       'svix-signature': signature,
       'svix-timestamp': timestamp,
     });
+  }
+
+  @Get('webhooks/paystack/callback')
+  @Header('Content-Type', 'text/plain; charset=utf-8')
+  @Header('Cache-Control', 'no-store')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async paystackCheckoutCallback(
+    @Query('reference') reference?: string,
+    @Query('trxref') transactionReference?: string,
+  ): Promise<string> {
+    if (
+      reference &&
+      transactionReference &&
+      reference !== transactionReference
+    ) {
+      throw new BadRequestException(
+        'The Paystack callback references do not match.',
+      );
+    }
+    const result = await this.societySubscriptions.verifyCheckoutCallback(
+      reference ?? transactionReference,
+    );
+    return result.status === 'success'
+      ? 'Payment verified. You can now return to the Funeral Spaces app.'
+      : 'Payment has not been confirmed yet. You can return to the app and check again.';
   }
 }

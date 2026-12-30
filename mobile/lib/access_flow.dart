@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
+import 'error_dialog.dart';
 import 'registration_api.dart';
 
 class RegistrationScreen extends StatefulWidget {
@@ -159,9 +160,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(error.toString())));
+      showAppErrorDialog(context, error.toString());
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -504,9 +503,7 @@ class _RegistrationOtpScreenState extends State<RegistrationOtpScreen> {
         );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(error.toString())));
+      showAppErrorDialog(context, error.toString());
     } finally {
       if (mounted) setState(() => _isVerifying = false);
     }

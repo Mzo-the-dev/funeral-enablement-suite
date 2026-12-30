@@ -123,11 +123,29 @@ class RegistrationApi {
     );
   }
 
+  Future<List<Map<String, dynamic>>> listPlatformAdminSocieties(
+    String sessionToken,
+  ) {
+    return _getList(
+      '/platform-admin/societies',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
   Future<List<Map<String, dynamic>>> listPlatformAdminOnboardingSocieties(
     String sessionToken,
   ) {
     return _getList(
       '/platform-admin/societies/onboarding',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> listPlatformAdminPastDueSubscriptions(
+    String sessionToken,
+  ) {
+    return _getList(
+      '/platform-admin/societies/subscriptions/past-due',
       headers: {'Authorization': 'Bearer $sessionToken'},
     );
   }
@@ -141,6 +159,76 @@ class RegistrationApi {
       society,
       headers: {'Authorization': 'Bearer $sessionToken'},
       timeout: const Duration(seconds: 45),
+    );
+  }
+
+  Future<Map<String, dynamic>> updatePlatformAdminOnboardingMemberNumber({
+    required String sessionToken,
+    required String societyId,
+    required String memberId,
+    required String memberNumber,
+    required String reason,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/members/${Uri.encodeComponent(memberId)}/member-number',
+      {'memberNumber': memberNumber, 'reason': reason},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> updatePlatformAdminSocietyContactEmail({
+    required String sessionToken,
+    required String societyId,
+    required String contactEmail,
+    required String reason,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/contact-email',
+      {'contactEmail': contactEmail, 'reason': reason},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> startPlatformAdminSocietySubscriptionCheckout({
+    required String sessionToken,
+    required String societyId,
+    required String billingInterval,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/subscription-checkout',
+      {'billingInterval': billingInterval},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 45),
+    );
+  }
+
+  Future<Map<String, dynamic>> verifyPlatformAdminSocietySubscription({
+    required String sessionToken,
+    required String societyId,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/subscription-verify',
+      const {},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 20),
+    );
+  }
+
+  Future<Map<String, dynamic>> updatePlatformAdminSocietyContributionDueDay({
+    required String sessionToken,
+    required String societyId,
+    required int memberContributionDueDay,
+    required String reason,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/contribution-due-day',
+      {'memberContributionDueDay': memberContributionDueDay, 'reason': reason},
+      headers: {'Authorization': 'Bearer $sessionToken'},
     );
   }
 
@@ -262,9 +350,24 @@ class RegistrationApi {
     required String contributionId,
   }) {
     return _post(
-      '/spaces/${Uri.encodeComponent(spaceId)}/payments',
+      '/spaces/${Uri.encodeComponent(spaceId)}/payments/paystack',
       {'contributionId': contributionId},
       headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 45),
+    );
+  }
+
+  Future<Map<String, dynamic>> verifySocietyPayment({
+    required String spaceId,
+    required String paymentAttemptId,
+    required String sessionToken,
+  }) {
+    return _post(
+      '/spaces/${Uri.encodeComponent(spaceId)}/payments/paystack/'
+      '${Uri.encodeComponent(paymentAttemptId)}/verify',
+      const {},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 20),
     );
   }
 
@@ -276,6 +379,30 @@ class RegistrationApi {
     return _getMap(
       '/spaces/${Uri.encodeComponent(spaceId)}/payments/${Uri.encodeComponent(paymentAttemptId)}',
       headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> getPlatformAdminPaystackSubaccountDetails({
+    required String sessionToken,
+    required String societyId,
+  }) {
+    return _getMap(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/paystack-subaccount',
+      headers: {'Authorization': 'Bearer $sessionToken'},
+    );
+  }
+
+  Future<Map<String, dynamic>> provisionPlatformAdminPaystackSubaccount({
+    required String sessionToken,
+    required String societyId,
+  }) {
+    return _post(
+      '/platform-admin/societies/${Uri.encodeComponent(societyId)}'
+      '/paystack-subaccount',
+      const {'confirmBankAccount': true},
+      headers: {'Authorization': 'Bearer $sessionToken'},
+      timeout: const Duration(seconds: 45),
     );
   }
 

@@ -6,6 +6,9 @@ import { RegistrationService } from './registration.service';
 import { SocietyPaymentsService } from './society-payments.service';
 import { StitchPaymentService } from './stitch-payment.service';
 import { SocietyOnboardingService } from './society-onboarding.service';
+import { PaystackPaymentService } from './paystack-payment.service';
+import { SocietySubscriptionService } from './society-subscription.service';
+import { SocietyContributionGenerationService } from './society-contribution-generation.service';
 
 @Module({
   controllers: [RegistrationController],
@@ -15,6 +18,15 @@ import { SocietyOnboardingService } from './society-onboarding.service';
     SocietyPaymentsService,
     StitchPaymentService,
     SocietyOnboardingService,
+    PaystackPaymentService,
+    SocietySubscriptionService,
+    SocietyContributionGenerationService,
+  ],
+  exports: [
+    RegistrationService,
+    SocietyPaymentsService,
+    PaystackPaymentService,
+    SocietySubscriptionService,
   ],
 })
 export class RegistrationModule {}

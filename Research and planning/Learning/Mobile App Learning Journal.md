@@ -302,3 +302,55 @@ Expanded `Research and planning/Funeral Spaces - Society Space Product Requireme
 
 - Backend type-check/build, Flutter analysis, and the focused onboarding/activation widget test passed. Migration 018 was applied to the local development database.
 - Full Flutter suite and an authenticated end-to-end create → onboarding visibility → activation test remain to be run with synthetic Society/member data. Do not use real bank or contact details in development.
+
+## 9 December 2026 — Society bank selector
+
+- Replaced the free-text receiving-bank field in Society onboarding with a required dropdown. It lists 29 institutions from the South African Reserve Bank's registered-banks register, including mutual banks and locally registered branches of foreign banks.
+- Put the five major banks (Standard Bank, FNB/FirstRand, Absa, Nedbank, and Capitec) first; sorted the remaining options alphabetically. The API continues to receive the selected bank name as a string.
+- This is a fixed client-side list based on the current register, so it should be refreshed when the Prudential Authority updates its register.
+
+## 9 December 2026 — Simplifying Society identifiers
+
+- Removed the manually entered internal Society Code from initial setup; the API now generates a unique code from the Society name and a random suffix.
+- Made initial officer member numbers optional at creation, since the administration office may not have official identifiers ready. Added a pending-review action to assign or correct them with an audit reason.
+- Activation now stays disabled in the app and is rejected by the backend until every initial office holder has an official member number. This protects later member matching and account-linking flows from placeholder or invented identifiers.
+- Added migration 019 to permit null member numbers during onboarding and include member-number assignments in the onboarding audit; migration 018 remains unchanged.
+- Applied migration 019 to the local development database. Backend type-check/build, Flutter analysis, and the focused onboarding workflow widget test all pass.
+- An authenticated end-to-end Society creation → pending review → member-number assignment → activation test remains outstanding; use synthetic data only.
+
+## 10 December 2026 — Society activation confirmation
+
+- Added explicit success and failure dialogs after activation requests so the operator sees whether the server confirmed the status change and receives any server error message.
+- The pending review card now reports when its fee schedule is not current. Activation still requires a current schedule; a future-dated schedule remains staged until its effective date.
+- Checked the local database for the Society shown in the app (`STRONGER-TOGETHER-SOCIETY-3FBD297E0282`). The Society and Space records exist, but both remain `onboarding`; there is no activation audit event. The fee schedule starts on 25 December 2026, so activation is not currently eligible.
+- Backend type-check/build, Flutter analysis, and the focused workflow test covering both failure and success confirmations pass. The iPhone 17 Pro simulator was hot-restarted and reported no runtime errors.
+
+## 10 December 2026 — Member contribution deadlines and Society subscription
+
+### Implemented
+
+- Added a required Society-agreed day of month for member contribution deadlines. The backend generates recurring contribution rows for active Societies, applies the fee schedule effective on each due date, and safely catches up missed periods without duplicate rows. Due days 29–31 use the final day of shorter months.
+- Added a separate platform-subscription model with R100/month and R1,200/year Paystack plans. The Society representative's contact email is used to initialize hosted checkout; the platform admin shares the payment link. The Society cannot activate until signed webhook events confirm both the first charge and the recurring subscription.
+- A future member-fee effective date no longer blocks activation. Failed later subscription renewals mark billing past due but do not automatically suspend Society access.
+- Added migrations 020–022 and applied them to the local development database. The later migrations distinguish verified subscription creation from the first charge and require audit-backed confirmation of a due day for older onboarding records.
+
+### Concepts learned
+
+- **A recurring due day versus an effective date:** the due day is each member's monthly deadline; `fees_effective_from` determines when the Society's monthly amount becomes applicable. These are stored and enforced separately.
+- **Generating a ledger versus detecting arrears:** the arrears query can only compare contribution rows that exist. A daily, idempotent backend task creates those rows first; a database uniqueness rule makes reruns safe.
+- **Hosted checkout and webhooks:** the Society representative pays on Paystack's page. The app return is not proof of payment; the backend verifies the raw-body signature and amount before activation can proceed.
+- **Separate money flows:** member payments go to the Society's bank account; the application subscription is platform revenue tracked in separate tables and must not credit the Society contribution ledger.
+
+### Verification and next step
+
+- Migrations 020–022 applied successfully to `funeral_spaces_dev`; existing monthly contribution dates set the legacy Society due day to 25, but pending Societies must confirm that day before activation.
+- Backend type-check/build, Flutter analysis, and the focused onboarding widget test passed.
+- Paystack credentials and plan codes are now configured for development; public webhook delivery still needs end-to-end confirmation.
+
+## 29 December 2026 — Subscription price update and payment verification
+
+- Updated the fixed application subscription options to R399/month and R4,788/year.
+- Paystack confirmed the configured plans use those exact ZAR prices. The existing Stronger Together checkout reference verified as successful for R399, while the local checkout still held its earlier R100 amount.
+- Updated server-side payment verification to reconcile that stale local amount only when Paystack confirms success, currency, and the currently configured plan price. The payment ledger continues to use the provider-verified amount rather than a manually entered value.
+- Added migration 025 to remove the obsolete hard-coded database price constraint. The migration is applied to the local development database.
+- Ran the callback verification successfully: the checkout and payment ledger now record R399. The Society remains in onboarding because its agreed contribution due day has not yet been confirmed; the other checked activation prerequisites are satisfied.

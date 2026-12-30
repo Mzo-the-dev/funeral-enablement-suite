@@ -1589,8 +1589,10 @@ export class RegistrationService {
            ON registration.user_id = account.user_id
          JOIN funeral_spaces.space space
            ON space.space_id = registration.requested_space_id
-         JOIN funeral_spaces.space_type type USING (space_type_id)
-         JOIN funeral_spaces.society society USING (society_id)
+         JOIN funeral_spaces.space_type type
+           ON type.space_type_id = space.space_type_id
+         JOIN funeral_spaces.society society
+           ON society.society_id = space.society_id
         WHERE session.refresh_token_hash = $1
           AND session.revoked_at IS NULL AND session.expires_at > now()
           AND account.status = 'active'

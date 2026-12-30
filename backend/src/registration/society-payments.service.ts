@@ -8,6 +8,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
 
 import { DatabaseService } from '../database/database.service';
 import { InitiateSocietyPaymentDto } from './dto/initiate-society-payment.dto';
@@ -16,6 +17,10 @@ import { SubmitSocietyPaymentProofDto } from './dto/submit-society-payment-proof
 import { UpdateSocietyPaymentAccountDto } from './dto/update-society-payment-account.dto';
 import { RegistrationService, SocietyAccessRow } from './registration.service';
 import { StitchPaymentService } from './stitch-payment.service';
+import {
+  getPaystackEnvironment,
+  isPaystackContributionReady,
+} from './paystack-contribution-config';
 
 interface PaymentContributionRow {
   contribution_id: string;
@@ -52,11 +57,18 @@ export class SocietyPaymentsService {
         account_number: string;
         branch_code: string | null;
         stitch_merchant_id: string | null;
+        paystack_subaccount_code: string | null;
       }>(
-        `SELECT bank_name, account_name, account_number, branch_code, stitch_merchant_id
-           FROM funeral_spaces.society_payment_account
-          WHERE society_id = $1`,
-        [access.society_id],
+        `SELECT account.bank_name, account.account_name, account.account_number,
+                account.branch_code, account.stitch_merchant_id,
+                subaccount.provider_subaccount_code AS paystack_subaccount_code
+           FROM funeral_spaces.society_payment_account account
+           LEFT JOIN funeral_spaces.society_paystack_subaccount subaccount
+             ON subaccount.society_id = account.society_id
+            AND subaccount.provider_environment = $2
+            AND subaccount.status = 'active'
+          WHERE account.society_id = $1`,
+        [access.society_id, getPaystackEnvironment()],
       ),
       this.database.query<{ monthly_contribution_amount: string | null }>(
         `SELECT monthly_contribution_amount::text
@@ -105,6 +117,9 @@ export class SocietyPaymentsService {
       can_review_payment_proofs: this.canManagePayments(access),
       stitch_available: this.isStitchConfigured(
         paymentAccount?.stitch_merchant_id,
+      ),
+      paystack_available: isPaystackContributionReady(
+        paymentAccount?.paystack_subaccount_code,
       ),
     };
   }
@@ -176,6 +191,33 @@ export class SocietyPaymentsService {
            VALUES ($1, $2, $3)`,
           [access.society_id, access.user_id, changedFields],
         );
+        const deactivated = await client.query<{
+          provider_environment: string;
+          provider_subaccount_code: string;
+        }>(
+          `UPDATE funeral_spaces.society_paystack_subaccount
+              SET status = 'inactive',
+                  updated_by_user_id = $2,
+                  updated_at = now()
+            WHERE society_id = $1
+              AND status IN ('active', 'pending')
+          RETURNING provider_environment, provider_subaccount_code`,
+          [access.society_id, access.user_id],
+        );
+        for (const subaccount of deactivated.rows) {
+          await client.query(
+            `INSERT INTO funeral_spaces.society_paystack_subaccount_audit
+                (society_id, provider_environment, actor_user_id, action,
+                 outcome, provider_subaccount_code)
+             VALUES ($1, $2, $3, 'bank_details_changed', 'inactive', $4)`,
+            [
+              access.society_id,
+              subaccount.provider_environment,
+              access.user_id,
+              subaccount.provider_subaccount_code,
+            ],
+          );
+        }
       }
 
       return {
@@ -399,6 +441,64 @@ export class SocietyPaymentsService {
     return result.rows[0];
   }
 
+  async recordVerifiedPaystackSuccess(input: {
+    paymentAttemptId: string;
+    providerRequestId: string;
+    providerStatus: string;
+    amountMinor: number;
+  }): Promise<{ status: string }> {
+    return this.database.transaction(async (client) => {
+      const result = await client.query<{
+        payment_attempt_id: string;
+        contribution_id: string;
+        society_id: string;
+        member_id: string;
+        amount: string;
+        status: string;
+        provider: string;
+        provider_request_id: string | null;
+      }>(
+        `SELECT payment_attempt_id, contribution_id, society_id, member_id,
+                amount::text AS amount, status::text AS status, provider,
+                provider_request_id
+           FROM funeral_spaces.society_payment_attempt
+          WHERE payment_attempt_id = $1
+            AND provider = 'paystack'
+          FOR UPDATE`,
+        [input.paymentAttemptId],
+      );
+      const attempt = result.rows[0];
+      if (!attempt) {
+        throw new NotFoundException('Paystack payment request was not found.');
+      }
+      if (amountToCents(attempt.amount) !== input.amountMinor) {
+        throw new BadRequestException(
+          'Paystack payment amount does not match the stored request.',
+        );
+      }
+      if (
+        attempt.provider_request_id &&
+        attempt.provider_request_id !== input.providerRequestId
+      ) {
+        throw new BadRequestException(
+          'Paystack transaction ID does not match the stored request.',
+        );
+      }
+      if (
+        attempt.status === 'received' ||
+        attempt.status === 'received_unapplied'
+      ) {
+        return { status: attempt.status };
+      }
+      return this.recordSuccessfulPayment(client, {
+        attempt,
+        providerRequestId: input.providerRequestId,
+        providerStatus: input.providerStatus,
+        amountCents: input.amountMinor,
+      });
+    });
+  }
+
   async listPendingProofs(
     spaceId: string,
     sessionToken: string | undefined,
@@ -594,10 +694,12 @@ export class SocietyPaymentsService {
         member_id: string;
         amount: string;
         status: string;
+        provider: string;
         provider_request_id: string | null;
       }>(
         `SELECT payment_attempt_id, contribution_id, society_id, member_id,
-                amount::text AS amount, status::text AS status, provider_request_id
+                amount::text AS amount, status::text AS status, provider,
+                provider_request_id
            FROM funeral_spaces.society_payment_attempt
           WHERE external_reference = $1
           FOR UPDATE`,
@@ -609,6 +711,11 @@ export class SocietyPaymentsService {
           `Received a verified Stitch confirmation for unknown reference ${externalReference}.`,
         );
         throw new NotFoundException('Stitch payment reference was not found.');
+      }
+      if (attempt.provider !== 'stitch') {
+        throw new BadRequestException(
+          'The payment reference does not belong to a Stitch request.',
+        );
       }
       if (
         attempt.provider_request_id &&
@@ -653,58 +760,94 @@ export class SocietyPaymentsService {
         return { status: 'unsettled' };
       }
 
-      const contributionResult = await clientConnection.query<{
-        amount_due: string;
-        amount_paid: string;
-      }>(
-        `SELECT amount_due::text, amount_paid::text
-           FROM funeral_spaces.society_contribution
-          WHERE contribution_id = $1
-          FOR UPDATE`,
-        [attempt.contribution_id],
-      );
-      const contribution = contributionResult.rows[0];
-      const remainingCents =
-        amountToCents(contribution.amount_due) -
-        amountToCents(contribution.amount_paid);
-      if (amountCents > remainingCents) {
-        await clientConnection.query(
-          `UPDATE funeral_spaces.society_payment_attempt
-              SET provider_request_id = coalesce(provider_request_id, $2),
-                  provider_status = $3,
-                  status = 'received_unapplied',
-                  updated_at = now()
-            WHERE payment_attempt_id = $1`,
-          [attempt.payment_attempt_id, providerRequestId, status],
-        );
-        this.logger.error(
-          `Received payment ${attempt.payment_attempt_id} exceeds its remaining contribution balance.`,
-        );
-        return { status: 'received_unapplied' };
-      }
+      return this.recordSuccessfulPayment(clientConnection, {
+        attempt,
+        providerRequestId,
+        providerStatus: status,
+        amountCents,
+      });
+    });
+  }
 
-      await clientConnection.query(
-        `UPDATE funeral_spaces.society_contribution
-            SET amount_paid = amount_paid + $2,
-                status = CASE
-                  WHEN amount_paid + $2 >= amount_due THEN 'paid'::funeral_spaces.society_contribution_status
-                  ELSE 'partial'::funeral_spaces.society_contribution_status
-                END,
-                paid_at = now()
-          WHERE contribution_id = $1`,
-        [attempt.contribution_id, centsToAmount(amountCents)],
-      );
-      await clientConnection.query(
+  private async recordSuccessfulPayment(
+    client: PoolClient,
+    input: {
+      attempt: {
+        payment_attempt_id: string;
+        contribution_id: string;
+        amount: string;
+        status: string;
+      };
+      providerRequestId: string;
+      providerStatus: string;
+      amountCents: number;
+    },
+  ): Promise<{ status: string }> {
+    const contributionResult = await client.query<{
+      amount_due: string;
+      amount_paid: string;
+    }>(
+      `SELECT amount_due::text, amount_paid::text
+         FROM funeral_spaces.society_contribution
+        WHERE contribution_id = $1
+        FOR UPDATE`,
+      [input.attempt.contribution_id],
+    );
+    const contribution = contributionResult.rows[0];
+    if (!contribution) {
+      throw new NotFoundException('Contribution period was not found.');
+    }
+    const remainingCents =
+      amountToCents(contribution.amount_due) -
+      amountToCents(contribution.amount_paid);
+    if (input.amountCents > remainingCents) {
+      await client.query(
         `UPDATE funeral_spaces.society_payment_attempt
             SET provider_request_id = coalesce(provider_request_id, $2),
                 provider_status = $3,
-                status = 'received',
+                status = 'received_unapplied',
                 updated_at = now()
           WHERE payment_attempt_id = $1`,
-        [attempt.payment_attempt_id, providerRequestId, status],
+        [
+          input.attempt.payment_attempt_id,
+          input.providerRequestId,
+          input.providerStatus,
+        ],
       );
-      return { status: 'received' };
-    });
+      this.logger.error(
+        `Received payment ${input.attempt.payment_attempt_id} exceeds its remaining contribution balance.`,
+      );
+      return { status: 'received_unapplied' };
+    }
+
+    await client.query(
+      `UPDATE funeral_spaces.society_contribution
+          SET amount_paid = amount_paid + $2,
+              status = CASE
+                WHEN amount_paid + $2 >= amount_due THEN 'paid'::funeral_spaces.society_contribution_status
+                ELSE 'partial'::funeral_spaces.society_contribution_status
+              END,
+              paid_at = now()
+        WHERE contribution_id = $1`,
+      [
+        input.attempt.contribution_id,
+        centsToAmount(input.amountCents),
+      ],
+    );
+    await client.query(
+      `UPDATE funeral_spaces.society_payment_attempt
+          SET provider_request_id = coalesce(provider_request_id, $2),
+              provider_status = $3,
+              status = 'received',
+              updated_at = now()
+        WHERE payment_attempt_id = $1`,
+      [
+        input.attempt.payment_attempt_id,
+        input.providerRequestId,
+        input.providerStatus,
+      ],
+    );
+    return { status: 'received' };
   }
 
   private async getContribution(
